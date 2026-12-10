@@ -93,3 +93,134 @@
 .swap-card small{display:block;font-size:8px;color:#79877c;margin-top:2px}
 .swap-score{display:inline-flex;align-items:center;gap:3px;font:800 11px Manrope;color:#3d7247;white-space:nowrap}
 @media(max-width:760px){.xray-gauge-grid{grid-template-columns:repeat(2,1fr)}}
+
+/* Accessible 16yo-70yo Readable Label X-Ray & Product Detail Upgrades */
+.xray-verdict-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#eff5e8;border:1px solid #d2e2c3;border-radius:14px;padding:16px;margin-bottom:16px}
+.xray-score-ring-wrap{display:flex;align-items:center;gap:15px;flex:1;min-width:230px}
+.xray-eyebrow{display:block;font-size:10px;font-weight:800;letter-spacing:1.1px;color:#4a6653;margin-bottom:2px}
+.xray-verdict-banner h3{margin:2px 0 4px;font:800 20px/1.2 Manrope,sans-serif;color:#173f35}
+.xray-verdict-banner p{margin:0;font-size:13px;line-height:1.5;color:#334a3e;max-width:440px}
+.xray-listen-btn{border:1px solid #173f35;background:#173f35;color:#fff;border-radius:10px;padding:11px 16px;font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.xray-listen-btn:hover{background:#245d4c}
+.xray-input-label{display:block;font-size:12px;font-weight:700;color:#3d5347;margin-bottom:4px}
+.xray-input-label input{display:block;width:100%;margin-top:4px}
+.xray-name-input{font-size:15px!important;padding:10px 12px!important}
+.xray-brand-input{font-size:13px!important;padding:8px 12px!important}
+.xray-cat-pill{font-size:12px!important;padding:7px 12px!important}
+.xray-section-label{font-size:11px!important;font-weight:800!important;letter-spacing:.9px!important;color:#475c4f!important;margin:18px 0 10px!important}
+.xray-takeaway-list{display:grid;gap:8px}
+.xray-takeaway{display:flex;align-items:flex-start;gap:11px;padding:12px 14px;border-radius:11px;border:1px solid #e2e8dc;background:#fff}
+.xray-takeaway.high{background:#fff3ef;border-color:#efc7ba}
+.xray-takeaway.med{background:#fff9ec;border-color:#efdba8}
+.xray-takeaway.good{background:#f1f7ed;border-color:#cde0c0}
+.xray-takeaway.info{background:#f6f8f4;border-color:#dfe6d8}
+.xray-takeaway b{display:block;font-size:14px;line-height:1.35;color:#1a362b}
+.xray-takeaway p{margin:3px 0 0;font-size:13px;line-height:1.45;color:#41564a}
+.xray-badge-pill{flex:none;font-size:11px;font-weight:800;padding:4px 9px;border-radius:14px;margin-top:1px}
+.xray-badge-pill.high{background:#d94f35;color:#fff}
+.xray-badge-pill.med{background:#d98c1e;color:#fff}
+.xray-badge-pill.good{background:#2d7a47;color:#fff}
+.xray-badge-pill.info{background:#345646;color:#fff}
+.xray-gauge{padding:12px 13px!important}
+.xray-gauge-top small{font-size:13px!important;color:#2c4236!important}
+.xray-level-tag{font-size:11px;font-weight:800;padding:2px 8px;border-radius:10px;background:#ecefe9;color:#4d5c52}
+.xray-level-tag.high{background:#fde0d8;color:#9c2c16}
+.xray-level-tag.med{background:#fbe9c3;color:#825107}
+.xray-level-tag.good{background:#daf0dc;color:#1d6033}
+.xray-gauge-val input{width:76px!important;font-size:22px!important;color:#173f35!important}
+.xray-gauge-val em{font-size:13px!important;color:#4a5d51!important;font-weight:600}
+.xray-top3-chip{font-size:13px!important;padding:7px 12px!important;color:#1d3b2e!important}
+.xray-more-ing{font-size:13px!important;line-height:1.6!important;color:#3f5448!important;margin:8px 0 0}
+.xray-additive-cards{display:grid;gap:8px}
+.xray-additive-explain{background:#fffaf0;border:1px solid #eed9a8;border-radius:10px;padding:11px 13px}
+.xray-additive-explain b{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;color:#5c3d0c}
+.xray-additive-explain b span{font-size:11px;background:#f7e8c2;padding:2px 8px;border-radius:10px;color:#6e4b10}
+.xray-additive-explain p{margin:5px 0 0;font-size:13px;line-height:1.5;color:#4d3c1f}
+.xray-allergen-box{margin-top:14px;display:flex;align-items:flex-start;gap:10px;padding:13px 14px;background:#fff0eb;border:1px solid #eab3a3;border-radius:11px;color:#842815}
+.xray-allergen-box b{display:block;font-size:14px}
+.xray-allergen-box p{margin:3px 0 0;font-size:13px;line-height:1.45;color:#6f2b1c}
+.xray-save-btn{font-size:13px!important;padding:12px 18px!important}
+.xray-actions-row .secondary{font-size:13px!important;padding:11px 15px!important}
+.inline-message{font-size:13px!important;color:#304a38!important}
+.detail-top h2{font-size:22px!important}
+.detail-top p{font-size:12px!important;color:#58685e!important}
+.score-panel h3{font-size:17px!important}
+.score-panel p{font-size:12px!important;color:#495d50!important}
+.data-confidence b{font-size:13px!important}
+.data-confidence small{font-size:11px!important;color:#5a6b60!important}
+.detail-tabs button{font-size:13px!important;padding:12px 4px!important}
+.detail-content h4{font-size:14px!important}
+.detail-content p,.ingredient-list{font-size:13px!important;line-height:1.7!important;color:#33483c!important}
+.nutrition-grid small{font-size:11px!important;color:#4b5e52!important}
+.nutrition-grid b{font-size:16px!important}
+.nutrition-grid em{font-size:11px!important}
+.additive-card b{font-size:13px!important}
+.additive-card p{font-size:12px!important;color:#3e5246!important}
+.benchmark-box b{font-size:12px!important}
+.benchmark-box small{font-size:12px!important;color:#43584b!important}
+.swap-card b{font-size:13px!important}
+.swap-card small{font-size:11px!important}
+.swap-score{font-size:13px!important}
+
+/* Bespoke Food-Scanner & Label X-Ray Motion Choreography */
+@keyframes laserGlide{
+  0%{top:12%;opacity:.55}
+  50%{top:84%;opacity:1}
+  100%{top:12%;opacity:.55}
+}
+@keyframes bracketBreath{
+  0%,100%{transform:scale(1);border-color:#c9e36b55}
+  50%{transform:scale(1.015);border-color:#c9e36b99}
+}
+@keyframes opticalSweep{
+  0%{transform:translateY(-100%);opacity:0}
+  15%{opacity:1}
+  85%{opacity:1}
+  100%{transform:translateY(260%);opacity:0}
+}
+@keyframes cardRise{
+  0%{opacity:0;transform:translateY(10px) scale(.985)}
+  100%{opacity:1;transform:translateY(0) scale(1)}
+}
+@keyframes ringReveal{
+  0%{opacity:0;transform:scale(.82) rotate(-25deg)}
+  100%{opacity:1;transform:scale(1) rotate(0)}
+}
+@keyframes sheetUnfold{
+  0%{opacity:0;transform:translateY(16px) scale(.975)}
+  100%{opacity:1;transform:translateY(0) scale(1)}
+}
+
+.scan-frame{animation:bracketBreath 3.2s cubic-bezier(.4,0,.2,1) infinite}
+.scan-laser{animation:laserGlide 2.4s cubic-bezier(.45,0,.55,1) infinite}
+
+.xray-thumb-frame{position:relative;width:88px;height:88px;border-radius:10px;overflow:hidden;border:1px solid #dfe6d8;flex:none;background:#fff}
+.xray-thumb-frame img{width:100%;height:100%;object-fit:cover;display:block}
+.xray-thumb-frame.scanning img{filter:contrast(1.06) brightness(.96);transition:filter .3s ease}
+.xray-optical-beam{position:absolute;left:0;right:0;top:0;height:28px;background:linear-gradient(180deg,transparent,#c9e36b88,#173f3544,transparent);box-shadow:0 2px 12px #c9e36b;animation:opticalSweep 1.5s cubic-bezier(.4,0,.2,1) infinite;pointer-events:none}
+
+.xray-report{animation:cardRise .42s cubic-bezier(.22,1,.36,1) both}
+.xray-verdict-banner .score-circle,.score-panel .score-circle{animation:ringReveal .55s cubic-bezier(.22,1,.36,1) both}
+
+.xray-takeaway{opacity:0;animation:cardRise .42s cubic-bezier(.22,1,.36,1) forwards;transition:transform .2s cubic-bezier(.22,1,.36,1),box-shadow .2s ease}
+.xray-takeaway:nth-child(1){animation-delay:40ms}
+.xray-takeaway:nth-child(2){animation-delay:95ms}
+.xray-takeaway:nth-child(3){animation-delay:150ms}
+.xray-takeaway:nth-child(4){animation-delay:205ms}
+.xray-takeaway:nth-child(5){animation-delay:260ms}
+.xray-takeaway:nth-child(6){animation-delay:315ms}
+.xray-takeaway:hover{transform:translateY(-2px);box-shadow:0 8px 20px #173f350e}
+
+.xray-gauge,.xray-additive-explain,.swap-card{transition:transform .2s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,border-color .2s ease}
+.xray-gauge:hover,.xray-additive-explain:hover{transform:translateY(-2px);box-shadow:0 8px 18px #173f350c}
+.xray-gauge:focus-within{transform:translateY(-2px);box-shadow:0 0 0 3px #71974e26}
+.swap-card:hover{transform:translateX(3px)}
+.xray-listen-btn{transition:transform .18s cubic-bezier(.22,1,.36,1),background .2s ease,box-shadow .2s ease}
+.xray-listen-btn:hover{transform:translateY(-1px);box-shadow:0 6px 16px #173f3529}
+.xray-listen-btn:active,.primary:active{transform:scale(.98)}
+.detail-card{animation:sheetUnfold .34s cubic-bezier(.22,1,.36,1) both}
+
+@media(prefers-reduced-motion:reduce){
+  .scan-frame,.scan-laser,.xray-optical-beam,.xray-report,.xray-verdict-banner .score-circle,.score-panel .score-circle,.xray-takeaway,.detail-card{animation:none!important;opacity:1!important;transform:none!important}
+  .xray-gauge,.xray-additive-explain,.swap-card,.xray-listen-btn{transition:none!important}
+}

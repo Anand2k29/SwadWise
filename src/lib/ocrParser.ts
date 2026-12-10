@@ -240,3 +240,114 @@ export function parseNutritionLabelText(rawText: string): ParsedLabelDraft {
     notes,
   };
 }
+
+export type SimpleTakeaway = {
+  tone: 'high' | 'med' | 'good' | 'info';
+  headline: string;
+  detail: string;
+};
+
+/**
+ * Translates per-100g nutrition and ingredients into plain-language takeaways
+ * designed for both teenagers and older adults. Strictly observational, not medical advice.
+ */
+export function buildPlainEnglishTakeaways(
+  nutrition: NutritionFacts,
+  ingredients: string[],
+  allergens: string[]
+): SimpleTakeaway[] {
+  const items: SimpleTakeaway[] = [];
+
+  if (nutrition.sodium !== null) {
+    if (nutrition.sodium >= 600) {
+      items.push({
+        tone: 'high',
+        headline: `Very salty (${nutrition.sodium} mg sodium per 100 g)`,
+        detail: 'More than half of a typical 2,000 mg daily adult guideline in 100 g. Eat a small portion.',
+      });
+    } else if (nutrition.sodium >= 300) {
+      items.push({
+        tone: 'med',
+        headline: `Moderate salt (${nutrition.sodium} mg sodium per 100 g)`,
+        detail: 'Worth checking if you are limiting salt.',
+      });
+    } else {
+      items.push({
+        tone: 'good',
+        headline: `Lower salt (${nutrition.sodium} mg sodium per 100 g)`,
+        detail: 'Relatively light on sodium per 100 g.',
+      });
+    }
+  }
+
+  if (nutrition.satFat !== null) {
+    if (nutrition.satFat >= 5) {
+      items.push({
+        tone: 'high',
+        headline: `High saturated fat (${nutrition.satFat} g per 100 g)`,
+        detail: 'Often comes from fried oils, palm oil, or butter.',
+      });
+    } else if (nutrition.satFat > 2) {
+      items.push({
+        tone: 'med',
+        headline: `Moderate saturated fat (${nutrition.satFat} g per 100 g)`,
+        detail: 'Fine occasionally; compare packs if eaten daily.',
+      });
+    }
+  }
+
+  if (nutrition.sugar !== null) {
+    const tsp = Math.round((nutrition.sugar / 4) * 10) / 10;
+    if (nutrition.sugar >= 15) {
+      items.push({
+        tone: 'high',
+        headline: `High sugar (${nutrition.sugar} g — about ${tsp} tsp per 100 g)`,
+        detail: 'Better kept as an occasional treat rather than an everyday snack.',
+      });
+    } else if (nutrition.sugar > 5) {
+      items.push({
+        tone: 'med',
+        headline: `Moderate sugar (${nutrition.sugar} g — about ${tsp} tsp per 100 g)`,
+        detail: 'Check whether the ingredients list added sugar or syrup.',
+      });
+    } else {
+      items.push({
+        tone: 'good',
+        headline: `Low sugar (${nutrition.sugar} g per 100 g)`,
+        detail: 'Very little sugar per 100 g.',
+      });
+    }
+  }
+
+  if (
+    (nutrition.fibre !== null && nutrition.fibre >= 6) ||
+    (nutrition.protein !== null && nutrition.protein >= 10)
+  ) {
+    const parts: string[] = [];
+    if (nutrition.fibre !== null && nutrition.fibre >= 6) parts.push(`${nutrition.fibre} g fibre`);
+    if (nutrition.protein !== null && nutrition.protein >= 10) parts.push(`${nutrition.protein} g protein`);
+    items.push({
+      tone: 'good',
+      headline: `Good ${parts.join(' & ')} per 100 g`,
+      detail: 'Helps keep you fuller for longer.',
+    });
+  }
+
+  if (ingredients.length > 0) {
+    items.push({
+      tone: 'info',
+      headline: `Mainly made of: ${ingredients.slice(0, 3).join(', ')}`,
+      detail: 'Food labels always list the heaviest ingredients first.',
+    });
+  }
+
+  if (allergens.length > 0) {
+    items.push({
+      tone: 'high',
+      headline: `Possible allergen alert: ${allergens.join(', ')}`,
+      detail: 'Always double-check the printed warning on the packet.',
+    });
+  }
+
+  return items;
+}

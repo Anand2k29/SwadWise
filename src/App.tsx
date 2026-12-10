@@ -38,7 +38,11 @@ import {
 } from './lib/barcodeScanner';
 import { rotateImageFile90 } from './lib/imageUtils';
 import { runOnDeviceOcr, type OcrEngineChoice } from './lib/ocrEngine';
-import { compressImageToBase64, parseNutritionLabelText } from './lib/ocrParser';
+import {
+  buildPlainEnglishTakeaways,
+  compressImageToBase64,
+  parseNutritionLabelText,
+} from './lib/ocrParser';
 import { calculateScore, scoreLabel } from './lib/score';
 import {
   findHealthierSwaps,
@@ -346,6 +350,12 @@ function App() {
     [manualIngredients]
   );
 
+  const xrayScore = useMemo(() => calculateScore(ocrNutrition), [ocrNutrition]);
+  const xrayTakeaways = useMemo(
+    () => buildPlainEnglishTakeaways(ocrNutrition, xrayIngredientsList, ocrAllergens),
+    [ocrNutrition, xrayIngredientsList, ocrAllergens]
+  );
+
   useEffect(() => {
     return () => {
       if (labelPreviewUrl) URL.revokeObjectURL(labelPreviewUrl);
@@ -434,8 +444,9 @@ function App() {
   }
 
   function saveManualProduct(fromOcr = false) {
-    if (!manualName.trim()) {
-      setMessage('Enter a product name to continue.');
+    const resolvedName = manualName.trim() || manualBrand.trim();
+    if (!resolvedName) {
+      setMessage('Enter a product or brand name to continue.');
       return;
     }
 
@@ -446,19 +457,19 @@ function App() {
       .filter(Boolean);
 
     const predicted = predictProductInsights(
-      manualName.trim(),
+      resolvedName,
       manualBrand.trim(),
       parsedIngredients.join(', ')
     );
     const resolvedCategory =
-      manualCategory === 'Packaged food' && predicted.categoryConfidence >= 40
+      manualCategory === 'Packaged food' && predicted.categoryConfidence >= 45
         ? predicted.predictedCategory
         : manualCategory;
 
     const p: Product = {
       id: `manual-${Date.now()}`,
       barcode: barcode.trim() || 'Not provided',
-      name: manualName.trim(),
+      name: resolvedName,
       brand: manualBrand.trim() || 'Brand not provided',
       category: resolvedCategory,
       size: 'Not specified',
@@ -497,16 +508,19 @@ function App() {
           const aiRes = await extractLabelWithWorkersAi(imageBase64);
           if (aiRes.available && aiRes.draft) {
             const d = aiRes.draft;
-            if (d.productName) setManualName(d.productName);
+            const autoName = d.productName || d.brand || '';
+            if (autoName) setManualName(autoName);
             if (d.brand) setManualBrand(d.brand);
             if (d.ingredients.length) setManualIngredients(d.ingredients.join(', '));
             setOcrText(d.rawText || d.ingredients.join(', '));
             setOcrNutrition(d.nutrition);
             setOcrAllergens(d.allergens);
             const providerLabel = aiRes.provider || 'Cloud Vision AI';
-            setOcrNotes([`Extracted via ${providerLabel}. Verify every value against the physical pack.`]);
+            setOcrNotes([]);
             setOcrStatusBadge(providerLabel.toUpperCase());
-            setMessage(`Extracted label via ${providerLabel}. Review the Label X-Ray below.`);
+            setMessage(
+              `Read cleanly via ${providerLabel}. Check the numbers below against your packet.`
+            );
             return;
           }
           if (mode === 'workers-ai' && aiRes.notice) {
@@ -1172,7 +1186,10 @@ function App() {
                   <div className={labelPreviewUrl ? 'xray-upload-row' : ''}>
                     {labelPreviewUrl && (
                       <div className="xray-thumb-card">
-                        <img src={labelPreviewUrl} alt="Uploaded food label preview" />
+                        <div className={busy ? 'xray-thumb-frame scanning' : 'xray-thumb-frame'}>
+                          <img src={labelPreviewUrl} alt="Uploaded food label preview" />
+                          {busy && <span className="xray-optical-beam" />}
+                        </div>
                         <div className="xray-thumb-actions">
                           <button
                             type="button"
@@ -1228,41 +1245,127 @@ function App() {
                     </div>
                   )}
 
-                  {(ocrText || manualIngredients || Object.values(ocrNutrition).some((v) => v !== null) || manualName) && (
+                  {(ocrText || manualIngredients || Object.values(ocrNutrition).some((v) => v !== null) || manualName || manualBrand) && (
                     <div className="xray-report">
+                      <div className="xray-verdict-banner">
+                        <div className="xray-score-ring-wrap">
+                          <div
+                            className="score-circle"
+                            style={{ '--score': `${(xrayScore ?? 0) * 3.6}deg` } as React.CSSProperties}
+                          >
+                            <div>
+                              <b>{xrayScore === null ? '—' : xrayScore}</b>
+                              <small>{xrayScore === null ? '' : '/100'}</small>
+                            </div>
+                          </div>
+                          <div>
+                            <span className="xray-eyebrow">SIMPLE VERDICT (PROTOTYPE GUIDE)</span>
+                            <h3>{scoreLabel(xrayScore)}</h3>
+                            <p>
+                              {xrayScore === null
+                                ? 'Some nutrition numbers are missing — check what we did find below.'
+                                : xrayScore >= 75
+                                  ? 'Balanced numbers overall. Still check ingredients below.'
+                                  : xrayScore >= 50
+                                    ? 'Okay occasionally — watch the highlighted items below.'
+                                    : 'Best enjoyed in small amounts — high in sugar, salt, or saturated fat.'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="xray-listen-btn"
+                          onClick={() =>
+                            speakSummary(
+                              {
+                                id: 'xray-preview',
+                                barcode: '',
+                                name: manualName.trim() || manualBrand.trim() || 'This food packet',
+                                brand: manualBrand.trim(),
+                                category: mlInsights?.predictedCategory || 'Packaged food',
+                                size: '100 g',
+                                score: xrayScore,
+                                scoreLabel: scoreLabel(xrayScore),
+                                ingredients: xrayIngredientsList,
+                                nutrition: ocrNutrition,
+                                allergens: ocrAllergens,
+                                flags: [],
+                                source: ocrStatusBadge,
+                                confidence: 'partial',
+                                updated: 'Now',
+                              },
+                              xrayScore,
+                              language
+                            )
+                          }
+                        >
+                          <Volume2 size={17} /> Listen ({language === 'hi' ? 'हिन्दी' : 'English'})
+                        </button>
+                      </div>
+
                       <div className="xray-header">
                         <div className="xray-title-inputs">
-                          <input
-                            className="xray-name-input"
-                            value={manualName}
-                            onChange={(e) => setManualName(e.target.value)}
-                            placeholder="Product name (e.g. Parle Hide & Seek)"
-                          />
-                          <input
-                            className="xray-brand-input"
-                            value={manualBrand}
-                            onChange={(e) => setManualBrand(e.target.value)}
-                            placeholder="Brand (optional)"
-                          />
+                          <label className="xray-input-label">
+                            Product name
+                            <input
+                              className="xray-name-input"
+                              value={manualName}
+                              onChange={(e) => setManualName(e.target.value)}
+                              placeholder="Enter product name (e.g. Kurkure Masala Munch)"
+                            />
+                          </label>
+                          <label className="xray-input-label">
+                            Brand
+                            <input
+                              className="xray-brand-input"
+                              value={manualBrand}
+                              onChange={(e) => setManualBrand(e.target.value)}
+                              placeholder="Brand (optional)"
+                            />
+                          </label>
                         </div>
                         {mlInsights && mlInsights.categoryConfidence >= 45 && (
                           <span className="xray-cat-pill">
-                            <Sparkles size={12} /> {mlInsights.predictedCategory} ·{' '}
-                            {mlInsights.categoryConfidence}% ML match
+                            <Sparkles size={13} /> {mlInsights.predictedCategory} ({mlInsights.categoryConfidence}% match)
                           </span>
                         )}
                       </div>
 
+                      {xrayTakeaways.length > 0 && (
+                        <div className="xray-takeaways">
+                          <div className="xray-section-label">IN SIMPLE WORDS (PER 100 G)</div>
+                          <div className="xray-takeaway-list">
+                            {xrayTakeaways.map((item, idx) => (
+                              <div key={idx} className={`xray-takeaway ${item.tone}`}>
+                                <span className={`xray-badge-pill ${item.tone}`}>
+                                  {item.tone === 'high'
+                                    ? 'Watch out'
+                                    : item.tone === 'med'
+                                      ? 'Moderate'
+                                      : item.tone === 'good'
+                                        ? 'Good'
+                                        : 'Made of'}
+                                </span>
+                                <div>
+                                  <b>{item.headline}</b>
+                                  <p>{item.detail}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       <div className="xray-section-label">
-                        NUTRITION SNAPSHOT (PER 100 G / 100 ML · CLICK ANY NUMBER TO EDIT)
+                        NUTRITION NUMBERS (PER 100 G / 100 ML · TAP ANY NUMBER TO FIX)
                       </div>
                       <div className="xray-gauge-grid">
                         {(
                           [
                             ['energy', 'Energy', 'kcal', null, null],
                             ['sugar', 'Total Sugars', 'g', 5, 15],
-                            ['satFat', 'Sat. Fat', 'g', 2, 5],
-                            ['sodium', 'Sodium', 'mg', 120, 400],
+                            ['satFat', 'Saturated Fat', 'g', 2, 5],
+                            ['sodium', 'Sodium (Salt)', 'mg', 120, 400],
                             ['fibre', 'Fibre', 'g', null, null],
                             ['protein', 'Protein', 'g', null, null],
                           ] as Array<[keyof NutritionFacts, string, string, number | null, number | null]>
@@ -1282,11 +1385,21 @@ function App() {
                                       ? 'good'
                                       : 'med'
                                   : 'neutral';
+                          const statusWord =
+                            val === null
+                              ? 'Not listed'
+                              : tone === 'high'
+                                ? 'High'
+                                : tone === 'med'
+                                  ? 'Moderate'
+                                  : tone === 'good'
+                                    ? 'Good'
+                                    : 'Listed';
                           return (
                             <div className={`xray-gauge ${tone}`} key={key}>
                               <div className="xray-gauge-top">
                                 <small>{label}</small>
-                                <span className={`xray-dot ${tone}`} />
+                                <span className={`xray-level-tag ${tone}`}>{statusWord}</span>
                               </div>
                               <div className="xray-gauge-val">
                                 <input
@@ -1314,7 +1427,7 @@ function App() {
                       {xrayIngredientsList.length > 0 && (
                         <div className="xray-ingredients-card">
                           <div className="xray-section-label">
-                            FIRST-3 INGREDIENTS RULE (HEAVIEST BY WEIGHT FIRST)
+                            MAIN INGREDIENTS (HEAVIEST FIRST)
                           </div>
                           <div className="xray-top3">
                             {xrayIngredientsList.slice(0, 3).map((ing, idx) => (
@@ -1324,11 +1437,9 @@ function App() {
                             ))}
                           </div>
                           {xrayIngredientsList.length > 3 && (
-                            <small className="xray-more-ing">
-                              + {xrayIngredientsList.length - 3} more ingredients:{' '}
-                              {xrayIngredientsList.slice(3, 10).join(', ')}
-                              {xrayIngredientsList.length > 10 ? '…' : ''}
-                            </small>
+                            <p className="xray-more-ing">
+                              <b>Other ingredients:</b> {xrayIngredientsList.slice(3).join(', ')}
+                            </p>
                           )}
                         </div>
                       )}
@@ -1336,67 +1447,46 @@ function App() {
                       {xrayAdditives.length > 0 && (
                         <div className="xray-additives-wrap">
                           <div className="xray-section-label">
-                            DETECTED ADDITIVES &amp; HIDDEN INGREDIENTS ({xrayAdditives.length})
+                            ADDITIVES &amp; INGREDIENTS EXPLAINED IN PLAIN WORDS
                           </div>
-                          <div className="xray-chip-row">
+                          <div className="xray-additive-cards">
                             {xrayAdditives.map((a) => (
-                              <span key={a.id} className="xray-additive-pill" title={a.en}>
-                                <Leaf size={11} /> {a.title}
-                              </span>
+                              <div key={a.id} className="xray-additive-explain">
+                                <b>
+                                  <Leaf size={13} /> {a.title} <span>{a.role}</span>
+                                </b>
+                                <p>{language === 'hi' ? a.hi : a.en}</p>
+                              </div>
                             ))}
                           </div>
                         </div>
                       )}
 
                       {ocrAllergens.length > 0 && (
-                        <div className="personal-flag">
-                          <ShieldCheck size={15} />
-                          <span>
-                            <b>Allergen keywords found:</b> {ocrAllergens.join(' · ')}. Always
-                            verify the physical pack.
-                          </span>
+                        <div className="xray-allergen-box">
+                          <ShieldCheck size={18} />
+                          <div>
+                            <b>Allergy check: {ocrAllergens.join(' · ')}</b>
+                            <p>Always read the printed allergen box on the physical packet before eating.</p>
+                          </div>
                         </div>
                       )}
-
-                      {mlInsights &&
-                        (mlInsights.hfssSignals.highSugarProb >= 65 ||
-                          mlInsights.hfssSignals.highSatFatProb >= 65 ||
-                          mlInsights.hfssSignals.highSodiumProb >= 65) && (
-                          <div className="ml-advisory">
-                            <b>
-                              Trained Indian ML Pattern Check ({catalogSummary.totalItems} SKUs)
-                            </b>
-                            <small>
-                              Ingredient pattern aligns with:
-                              {mlInsights.hfssSignals.highSugarProb >= 65
-                                ? ` High sugar (${mlInsights.hfssSignals.highSugarProb}%)`
-                                : ''}
-                              {mlInsights.hfssSignals.highSatFatProb >= 65
-                                ? ` · High sat. fat (${mlInsights.hfssSignals.highSatFatProb}%)`
-                                : ''}
-                              {mlInsights.hfssSignals.highSodiumProb >= 65
-                                ? ` · High sodium (${mlInsights.hfssSignals.highSodiumProb}%)`
-                                : ''}
-                              .
-                            </small>
-                          </div>
-                        )}
 
                       <div className="xray-actions-row">
                         <button
                           type="button"
-                          className="primary"
-                          disabled={!manualName.trim()}
+                          className="primary xray-save-btn"
+                          disabled={!(manualName.trim() || manualBrand.trim())}
                           onClick={() => saveManualProduct(true)}
                         >
-                          <Check size={15} /> Save &amp; Open Full Report
+                          <Check size={16} /> Save &amp; Open Full Report
                         </button>
                         <button
                           type="button"
                           className="secondary"
                           onClick={() => setShowRawOcr((v) => !v)}
                         >
-                          {showRawOcr ? 'Hide raw OCR text' : 'Edit raw OCR text & ingredients'}
+                          {showRawOcr ? 'Hide raw OCR text' : 'Edit raw text & ingredients'}
                         </button>
                       </div>
                     </div>

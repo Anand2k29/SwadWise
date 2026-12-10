@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { explainIngredients } from '../src/data/indianAdditives.ts';
 import { calculateScore, scoreLabel } from '../src/lib/score.ts';
-import { parseNutritionLabelText, reconstructOcrRows } from '../src/lib/ocrParser.ts';
+import {
+  buildPlainEnglishTakeaways,
+  parseNutritionLabelText,
+  reconstructOcrRows,
+} from '../src/lib/ocrParser.ts';
 import {
   findHealthierSwaps,
   getCategoryBenchmark,
@@ -67,6 +71,15 @@ test('parseNutritionLabelText extracts ingredients, nutrition, salt-to-sodium, a
   assert.ok(parsed.ingredients.some((i) => /whole wheat flour/i.test(i)));
   assert.ok(parsed.detectedAllergens.some((a) => /milk/i.test(a)));
   assert.ok(parsed.detectedAllergens.some((a) => /wheat/i.test(a)));
+
+  const takeaways = buildPlainEnglishTakeaways(
+    { energy: 480, sugar: 10, satFat: 10, sodium: 1200, fibre: 3, protein: 7 },
+    ['Corn', 'Rice', 'Wheat Flour', 'Palm Oil'],
+    ['Milk']
+  );
+  assert.ok(takeaways.some((t) => t.tone === 'high' && /1200 mg sodium/i.test(t.headline)));
+  assert.ok(takeaways.some((t) => t.tone === 'med' && /2\.5 tsp/i.test(t.headline)));
+  assert.ok(takeaways.some((t) => /Corn, Rice, Wheat Flour/.test(t.headline)));
 });
 
 test('trained Indian ML models classify category, flag sugar/satFat patterns, and search 852 SKUs', () => {
