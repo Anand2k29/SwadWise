@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   ScanLine,
+  Search,
   ShieldCheck,
   ShoppingBasket,
   Sparkles,
@@ -28,15 +29,24 @@ import {
   X,
 } from 'lucide-react';
 import { demoProducts } from './data/products';
+import { explainIngredients } from './data/indianAdditives';
 import { extractLabelWithWorkersAi, lookupBarcode } from './lib/api';
 import {
   decodeBarcodeFromFile,
   startEnhancedCameraScanner,
   type CameraScannerHandle,
 } from './lib/barcodeScanner';
+import { rotateImageFile90 } from './lib/imageUtils';
 import { runOnDeviceOcr, type OcrEngineChoice } from './lib/ocrEngine';
 import { compressImageToBase64, parseNutritionLabelText } from './lib/ocrParser';
 import { calculateScore, scoreLabel } from './lib/score';
+import {
+  findHealthierSwaps,
+  getCatalogSummary,
+  getCategoryBenchmark,
+  predictProductInsights,
+  searchIndianCatalog,
+} from './lib/trainedModels';
 import type { NutritionFacts, Product, Screen } from './types';
 
 const copy = {
@@ -124,8 +134,11 @@ function App() {
   const [ocrNutrition, setOcrNutrition] = useState<NutritionFacts>(EMPTY_NUTRITION);
   const [ocrAllergens, setOcrAllergens] = useState<string[]>([]);
   const [ocrMode, setOcrMode] = useState<OcrEngineChoice | 'workers-ai'>('auto');
-  const [ocrStatusBadge, setOcrStatusBadge] = useState<string>('PADDLEOCR v5 + FALLBACK');
+  const [ocrStatusBadge, setOcrStatusBadge] = useState<string>('SMART HYBRID OCR');
   const [lastLabelFile, setLastLabelFile] = useState<File | null>(null);
+  const [labelPreviewUrl, setLabelPreviewUrl] = useState<string | null>(null);
+  const [showRawOcr, setShowRawOcr] = useState(false);
+  const [failedBarcodeFile, setFailedBarcodeFile] = useState<File | null>(null);
   const [prefs, setPrefs] = useState<string[]>(() =>
     JSON.parse(localStorage.getItem('swadwise-prefs') || '["Lower added sugar","More fibre"]')
   );
@@ -135,6 +148,19 @@ function App() {
   const [manualBrand, setManualBrand] = useState('');
   const [manualCategory, setManualCategory] = useState('Packaged food');
   const [manualIngredients, setManualIngredients] = useState('');
+  const [catalogQuery, setCatalogQuery] = useState('');
+
+  const catalogSummary = useMemo(() => getCatalogSummary(), []);
+  const catalogResults = useMemo(
+    () => searchIndianCatalog(catalogQuery, 8),
+    [catalogQuery]
+  );
+  const mlInsights = useMemo(() => {
+    const hasInput = Boolean(manualName.trim() || manualIngredients.trim() || ocrText.trim());
+    return hasInput
+      ? predictProductInsights(manualName, manualBrand, manualIngredients || ocrText)
+      : null;
+  }, [manualName, manualBrand, manualIngredients, ocrText]);
 
   const [cameraRes, setCameraRes] = useState<string>('');
   const [torchSupported, setTorchSupported] = useState(false);
@@ -303,19 +329,77 @@ function App() {
     }
   }
 
+  const xrayAdditives = useMemo(() => {
+    const rawList = (manualIngredients || ocrText)
+      .split(/[,;\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return explainIngredients(rawList);
+  }, [manualIngredients, ocrText]);
+
+  const xrayIngredientsList = useMemo(
+    () =>
+      (manualIngredients || '')
+        .split(/[,;\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [manualIngredients]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (labelPreviewUrl) URL.revokeObjectURL(labelPreviewUrl);
+    };
+  }, [labelPreviewUrl]);
+
   async function scanBarcodeFromImage(file: File) {
     setBusy(true);
-    setMessage('Decoding barcode from image (multi-pass)…');
+    setFailedBarcodeFile(null);
+    setMessage('Decoding barcode from image (multi-pass + Otsu)…');
     try {
       const code = await decodeBarcodeFromFile(file);
       setBarcode(code);
       setLastDecodedCode(code);
       await handleLookup(code, true);
     } catch {
-      setMessage('Could not detect a barcode in that image. Try a sharper, glare-free photo or enter the digits manually.');
+      setFailedBarcodeFile(file);
+      setMessage(
+        'No barcode detected in that image. You can enter the digits below OR send this exact photo to Label X-Ray (OCR).'
+      );
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleSnapAndDeepScan() {
+    if (!scannerHandleRef.current) return;
+    setBusy(true);
+    setMessage('Capturing HD frame and running multi-scale deep scan…');
+    try {
+      const hit = await scannerHandleRef.current.deepScanCurrentFrame();
+      if (hit) {
+        setBarcode(hit);
+        setLastDecodedCode(hit);
+        setCameraOn(false);
+        await handleLookup(hit, true);
+      } else {
+        setMessage(
+          'Still no barcode lock — hold steady or click "Read Label Instead" to extract ingredients via OCR.'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCaptureToOcr() {
+    if (!scannerHandleRef.current) return;
+    const blob = await scannerHandleRef.current.captureFrameBlob();
+    if (!blob) return;
+    const snapFile = new File([blob], 'camera-label.jpg', { type: 'image/jpeg' });
+    setCameraOn(false);
+    setScanMode('label');
+    await runOcr(snapFile);
   }
 
   function openScan(mode: 'barcode' | 'label') {
@@ -361,12 +445,22 @@ function App() {
       .map((x) => x.trim())
       .filter(Boolean);
 
+    const predicted = predictProductInsights(
+      manualName.trim(),
+      manualBrand.trim(),
+      parsedIngredients.join(', ')
+    );
+    const resolvedCategory =
+      manualCategory === 'Packaged food' && predicted.categoryConfidence >= 40
+        ? predicted.predictedCategory
+        : manualCategory;
+
     const p: Product = {
       id: `manual-${Date.now()}`,
       barcode: barcode.trim() || 'Not provided',
       name: manualName.trim(),
       brand: manualBrand.trim() || 'Brand not provided',
-      category: manualCategory,
+      category: resolvedCategory,
       size: 'Not specified',
       score: null,
       scoreLabel: 'User-entered · unverified',
@@ -390,34 +484,44 @@ function App() {
   async function runOcr(file: File, overrideMode?: OcrEngineChoice | 'workers-ai') {
     const mode = overrideMode ?? ocrMode;
     setLastLabelFile(file);
+    setLabelPreviewUrl(URL.createObjectURL(file));
     setBusy(true);
 
     try {
-      if (mode === 'workers-ai') {
-        setMessage('Sending compressed label photo to Cloudflare Workers AI (or falling back to PaddleOCR)…');
-        const imageBase64 = await compressImageToBase64(file);
-        const aiRes = await extractLabelWithWorkersAi(imageBase64);
-        if (aiRes.available && aiRes.draft) {
-          const d = aiRes.draft;
-          if (d.productName && !manualName.trim()) setManualName(d.productName);
-          if (d.brand && !manualBrand.trim()) setManualBrand(d.brand);
-          if (d.ingredients.length) setManualIngredients(d.ingredients.join(', '));
-          if (d.rawText) setOcrText(d.rawText);
-          setOcrNutrition(d.nutrition);
-          setOcrAllergens(d.allergens);
-          setOcrNotes(['Extracted by Cloudflare Workers AI (Llama 3.2 Vision). Verify every value against the physical pack.']);
-          setOcrStatusBadge('WORKERS AI VISION');
-          setMessage('Cloudflare Workers AI extracted candidate label fields. Verify carefully before saving.');
-          return;
+      // Smart Hybrid ('auto') and explicit 'workers-ai' try Cloud Vision Waterfall first
+      // (Gemini -> Groq -> OpenRouter -> Cloudflare Workers AI) because Vision LLMs read curved/glossy packs accurately.
+      if (mode === 'auto' || mode === 'workers-ai') {
+        setMessage('Analyzing label with Smart Vision AI (or falling back to on-device OCR)…');
+        try {
+          const imageBase64 = await compressImageToBase64(file);
+          const aiRes = await extractLabelWithWorkersAi(imageBase64);
+          if (aiRes.available && aiRes.draft) {
+            const d = aiRes.draft;
+            if (d.productName) setManualName(d.productName);
+            if (d.brand) setManualBrand(d.brand);
+            if (d.ingredients.length) setManualIngredients(d.ingredients.join(', '));
+            setOcrText(d.rawText || d.ingredients.join(', '));
+            setOcrNutrition(d.nutrition);
+            setOcrAllergens(d.allergens);
+            const providerLabel = aiRes.provider || 'Cloud Vision AI';
+            setOcrNotes([`Extracted via ${providerLabel}. Verify every value against the physical pack.`]);
+            setOcrStatusBadge(providerLabel.toUpperCase());
+            setMessage(`Extracted label via ${providerLabel}. Review the Label X-Ray below.`);
+            return;
+          }
+          if (mode === 'workers-ai' && aiRes.notice) {
+            setMessage(`${aiRes.notice} Running on-device PaddleOCR/Tesseract…`);
+          }
+        } catch {
+          // Continue cleanly to on-device OCR.
         }
-        setMessage(aiRes.notice || 'Workers AI unavailable; running on-device PaddleOCR v5…');
-      } else {
-        setMessage(
-          mode === 'tesseract'
-            ? 'Preprocessing image and running Tesseract.js locally…'
-            : 'Running official PaddleOCR PP-OCRv5 (ONNX/WASM) in your browser…'
-        );
       }
+
+      setMessage(
+        mode === 'tesseract'
+          ? 'Preprocessing image and running Tesseract.js locally…'
+          : 'Running on-device PaddleOCR PP-OCRv5 (with Tesseract fallback)…'
+      );
 
       const engineChoice: OcrEngineChoice = mode === 'workers-ai' ? 'auto' : mode;
       const result = await runOnDeviceOcr(file, engineChoice);
@@ -425,12 +529,22 @@ function App() {
       const confNote = result.avgConfidence !== null ? ` · avg confidence ${result.avgConfidence}%` : '';
       setOcrStatusBadge(result.engineUsed.toUpperCase());
       setMessage(
-        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}. Review and correct against the pack.`
+        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}.`
       );
     } catch {
-      setMessage('Could not read this image. Try a clearer, well-lit photo.');
+      setMessage('Could not read this image. Try rotating 90° or taking a sharper, well-lit photo.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleRotateAndRescan() {
+    if (!lastLabelFile || busy) return;
+    try {
+      const rotated = await rotateImageFile90(lastLabelFile);
+      await runOcr(rotated);
+    } catch {
+      setMessage('Could not rotate image.');
     }
   }
 
@@ -735,12 +849,29 @@ function App() {
                             <X size={17} />
                           </button>
                         </div>
+                        <div className="camera-bottom-bar">
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={busy}
+                            onClick={handleSnapAndDeepScan}
+                          >
+                            <ScanLine size={14} /> Snap &amp; Deep-Scan
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy}
+                            onClick={handleCaptureToOcr}
+                          >
+                            <Camera size={14} /> Read Label Instead
+                          </button>
+                        </div>
                       </div>
                       <p className="helper">
-                        Hold the barcode flat inside the green brackets (15–25 cm away, avoid glare).
-                        Most fixed-focus laptop webcams struggle with curved snack pouches — if it
-                        stays blurry, type the digits below or upload a sharp phone photo via{' '}
-                        <strong>Scan image</strong>.
+                        Hold the barcode flat inside the green brackets, or click{' '}
+                        <strong>Snap &amp; Deep-Scan</strong> on a still frame. If your webcam blurs
+                        the barcode, click <strong>Read Label Instead</strong> to analyze the text.
                       </p>
                     </>
                   ) : (
@@ -760,12 +891,32 @@ function App() {
                           <input
                             type="file"
                             accept="image/*"
-                            onChange={(e) =>
-                              e.target.files?.[0] && scanBarcodeFromImage(e.target.files[0])
-                            }
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) scanBarcodeFromImage(f);
+                            }}
                           />
                         </label>
                       </div>
+                    </div>
+                  )}
+
+                  {failedBarcodeFile && (
+                    <div className="xray-fallback-banner">
+                      <span>No barcode found in your photo — want to read the label text instead?</span>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => {
+                          const f = failedBarcodeFile;
+                          setFailedBarcodeFile(null);
+                          setScanMode('label');
+                          runOcr(f);
+                        }}
+                      >
+                        <Sparkles size={14} /> Analyze with Label X-Ray (OCR)
+                      </button>
                     </div>
                   )}
 
@@ -827,6 +978,53 @@ function App() {
                       </button>
                     ))}
                   </div>
+
+                  <div className="or-line">
+                    <span />
+                    OR SEARCH {catalogSummary.totalItems} INDIAN SKUS
+                    <span />
+                  </div>
+
+                  <label className="field-label">
+                    Search Indian packaged foods by name or brand (when barcode is unlisted)
+                  </label>
+                  <div className="input-row">
+                    <input
+                      value={catalogQuery}
+                      onChange={(e) => setCatalogQuery(e.target.value)}
+                      placeholder="e.g. Hide & Seek, Britannia, Dark Fantasy, Maggi, Chips…"
+                    />
+                    <span className="search-badge">
+                      <Search size={14} /> {catalogResults.length}
+                    </span>
+                  </div>
+
+                  {catalogResults.length > 0 && (
+                    <div className="catalog-results">
+                      {catalogResults.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="catalog-result-row"
+                          onClick={() => {
+                            setProducts((prev) => [
+                              item,
+                              ...prev.filter((p) => p.id !== item.id),
+                            ]);
+                            setSelected(item);
+                          }}
+                        >
+                          <div>
+                            <b>{item.name}</b>
+                            <small>
+                              {item.brand} · {item.category}
+                            </small>
+                          </div>
+                          <ChevronRight size={15} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <button className="manual-toggle" onClick={() => setShowManual((v) => !v)}>
                     {showManual
@@ -922,10 +1120,10 @@ function App() {
                 <div className="panel">
                   <div className="panel-title">
                     <div>
-                      <h3>Photograph the food label</h3>
+                      <h3>Swadwise Label X-Ray</h3>
                       <p>
-                        Uses official open-source PaddleOCR PP-OCRv5 (with Tesseract fallback) or
-                        optional Cloudflare Workers AI vision.
+                        Smart Vision AI (Gemini / Groq / OpenRouter / Workers AI) with automatic
+                        on-device PaddleOCR v5 &amp; Tesseract fallback.
                       </p>
                     </div>
                     <span className="status-chip">{ocrStatusBadge}</span>
@@ -938,9 +1136,10 @@ function App() {
                     <div className="demo-codes">
                       {(
                         [
-                          ['auto', 'PaddleOCR v5 (Auto)'],
+                          ['auto', 'Smart Hybrid (Auto)'],
+                          ['paddle', 'PaddleOCR v5 (On-device)'],
                           ['tesseract', 'Tesseract.js (Offline)'],
-                          ['workers-ai', 'Workers AI Vision'],
+                          ['workers-ai', 'Cloud Vision AI'],
                         ] as Array<[OcrEngineChoice | 'workers-ai', string]>
                       ).map(([modeKey, label]) => (
                         <button
@@ -960,45 +1159,267 @@ function App() {
                         disabled={busy}
                         onClick={() => runOcr(lastLabelFile)}
                       >
-                        Re-run on image
+                        <RefreshCw size={12} /> Re-run
                       </button>
                     )}
                   </div>
 
-                  <div className="upload-zone">
-                    <Upload size={30} />
-                    <b>Upload a label photo</b>
-                    <p>JPG, PNG or WEBP. Good light and a straight angle work best.</p>
-                    <label className="primary upload-btn">
-                      <Camera size={16} /> Choose image
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={(e) => e.target.files?.[0] && runOcr(e.target.files[0])}
-                      />
-                    </label>
+                  <div className={labelPreviewUrl ? 'xray-upload-row' : ''}>
+                    {labelPreviewUrl && (
+                      <div className="xray-thumb-card">
+                        <img src={labelPreviewUrl} alt="Uploaded food label preview" />
+                        <div className="xray-thumb-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy}
+                            onClick={handleRotateAndRescan}
+                          >
+                            <RefreshCw size={12} /> Rotate 90°
+                          </button>
+                          <label className="secondary upload-btn">
+                            <Camera size={12} /> Replace
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) runOcr(f);
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {!labelPreviewUrl && (
+                      <div className="upload-zone">
+                        <Upload size={30} />
+                        <b>Upload a back-of-pack label photo</b>
+                        <p>JPG, PNG or WEBP. Hold flat and keep ingredients &amp; nutrition sharp.</p>
+                        <label className="primary upload-btn">
+                          <Camera size={16} /> Choose image
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) runOcr(f);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
                   </div>
 
                   {busy && (
                     <div className="inline-message">
-                      Reading image text… first PaddleOCR load downloads ONNX weights (~15–20 MB).
+                      <Sparkles size={15} />
+                      <span>{message || 'Analyzing label…'}</span>
                     </div>
                   )}
 
-                  <label className="field-label" style={{ marginTop: 14 }}>
-                    Extracted text — review and correct it
-                  </label>
-                  <textarea
-                    className="ocr-text"
-                    value={ocrText}
-                    onChange={(e) => applyOcrParsing(e.target.value)}
-                    placeholder="Your extracted ingredients and nutrition text will appear here. You can also paste label text manually to test the parser."
-                  />
-                  <div className="helper">
-                    OCR is an assistive step, not verified product data. Check spelling, quantities
-                    and units against the pack.
-                  </div>
+                  {(ocrText || manualIngredients || Object.values(ocrNutrition).some((v) => v !== null) || manualName) && (
+                    <div className="xray-report">
+                      <div className="xray-header">
+                        <div className="xray-title-inputs">
+                          <input
+                            className="xray-name-input"
+                            value={manualName}
+                            onChange={(e) => setManualName(e.target.value)}
+                            placeholder="Product name (e.g. Parle Hide & Seek)"
+                          />
+                          <input
+                            className="xray-brand-input"
+                            value={manualBrand}
+                            onChange={(e) => setManualBrand(e.target.value)}
+                            placeholder="Brand (optional)"
+                          />
+                        </div>
+                        {mlInsights && (
+                          <span className="xray-cat-pill">
+                            <Sparkles size={12} /> {mlInsights.predictedCategory} ·{' '}
+                            {mlInsights.categoryConfidence}% ML match
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="xray-section-label">
+                        NUTRITION SNAPSHOT (PER 100 G / 100 ML · CLICK ANY NUMBER TO EDIT)
+                      </div>
+                      <div className="xray-gauge-grid">
+                        {(
+                          [
+                            ['energy', 'Energy', 'kcal', null, null],
+                            ['sugar', 'Total Sugars', 'g', 5, 15],
+                            ['satFat', 'Sat. Fat', 'g', 2, 5],
+                            ['sodium', 'Sodium', 'mg', 120, 400],
+                            ['fibre', 'Fibre', 'g', null, null],
+                            ['protein', 'Protein', 'g', null, null],
+                          ] as Array<[keyof NutritionFacts, string, string, number | null, number | null]>
+                        ).map(([key, label, unit, lowT, highT]) => {
+                          const val = ocrNutrition[key];
+                          const tone =
+                            val === null
+                              ? 'muted'
+                              : key === 'fibre' || key === 'protein'
+                                ? val >= 6
+                                  ? 'good'
+                                  : 'neutral'
+                                : lowT !== null && highT !== null
+                                  ? val >= highT
+                                    ? 'high'
+                                    : val <= lowT
+                                      ? 'good'
+                                      : 'med'
+                                  : 'neutral';
+                          return (
+                            <div className={`xray-gauge ${tone}`} key={key}>
+                              <div className="xray-gauge-top">
+                                <small>{label}</small>
+                                <span className={`xray-dot ${tone}`} />
+                              </div>
+                              <div className="xray-gauge-val">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="—"
+                                  value={val ?? ''}
+                                  onChange={(e) => {
+                                    const raw = e.target.value.trim();
+                                    const num = raw === '' ? null : Number(raw);
+                                    setOcrNutrition((prev) => ({
+                                      ...prev,
+                                      [key]: num !== null && Number.isFinite(num) ? num : null,
+                                    }));
+                                  }}
+                                />
+                                <em>{val === null ? 'Not on label' : unit}</em>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {xrayIngredientsList.length > 0 && (
+                        <div className="xray-ingredients-card">
+                          <div className="xray-section-label">
+                            FIRST-3 INGREDIENTS RULE (HEAVIEST BY WEIGHT FIRST)
+                          </div>
+                          <div className="xray-top3">
+                            {xrayIngredientsList.slice(0, 3).map((ing, idx) => (
+                              <span key={idx} className="xray-top3-chip">
+                                <b>#{idx + 1}</b> {ing}
+                              </span>
+                            ))}
+                          </div>
+                          {xrayIngredientsList.length > 3 && (
+                            <small className="xray-more-ing">
+                              + {xrayIngredientsList.length - 3} more ingredients:{' '}
+                              {xrayIngredientsList.slice(3, 10).join(', ')}
+                              {xrayIngredientsList.length > 10 ? '…' : ''}
+                            </small>
+                          )}
+                        </div>
+                      )}
+
+                      {xrayAdditives.length > 0 && (
+                        <div className="xray-additives-wrap">
+                          <div className="xray-section-label">
+                            DETECTED ADDITIVES &amp; HIDDEN INGREDIENTS ({xrayAdditives.length})
+                          </div>
+                          <div className="xray-chip-row">
+                            {xrayAdditives.map((a) => (
+                              <span key={a.id} className="xray-additive-pill" title={a.en}>
+                                <Leaf size={11} /> {a.title}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {ocrAllergens.length > 0 && (
+                        <div className="personal-flag">
+                          <ShieldCheck size={15} />
+                          <span>
+                            <b>Allergen keywords found:</b> {ocrAllergens.join(' · ')}. Always
+                            verify the physical pack.
+                          </span>
+                        </div>
+                      )}
+
+                      {mlInsights &&
+                        (mlInsights.hfssSignals.highSugarProb >= 65 ||
+                          mlInsights.hfssSignals.highSatFatProb >= 65 ||
+                          mlInsights.hfssSignals.highSodiumProb >= 65) && (
+                          <div className="ml-advisory">
+                            <b>
+                              Trained Indian ML Pattern Check ({catalogSummary.totalItems} SKUs)
+                            </b>
+                            <small>
+                              Ingredient pattern aligns with:
+                              {mlInsights.hfssSignals.highSugarProb >= 65
+                                ? ` High sugar (${mlInsights.hfssSignals.highSugarProb}%)`
+                                : ''}
+                              {mlInsights.hfssSignals.highSatFatProb >= 65
+                                ? ` · High sat. fat (${mlInsights.hfssSignals.highSatFatProb}%)`
+                                : ''}
+                              {mlInsights.hfssSignals.highSodiumProb >= 65
+                                ? ` · High sodium (${mlInsights.hfssSignals.highSodiumProb}%)`
+                                : ''}
+                              .
+                            </small>
+                          </div>
+                        )}
+
+                      <div className="xray-actions-row">
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={!manualName.trim()}
+                          onClick={() => saveManualProduct(true)}
+                        >
+                          <Check size={15} /> Save &amp; Open Full Report
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => setShowRawOcr((v) => !v)}
+                        >
+                          {showRawOcr ? 'Hide raw OCR text' : 'Edit raw OCR text & ingredients'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {(showRawOcr || !lastLabelFile) && (
+                    <div className="xray-raw-drawer">
+                      <label className="field-label" style={{ marginTop: 10 }}>
+                        Raw extracted text (editable — paste or fix label text)
+                      </label>
+                      <textarea
+                        className="ocr-text"
+                        value={ocrText}
+                        onChange={(e) => applyOcrParsing(e.target.value)}
+                        placeholder="Paste or edit food label text here (e.g. Ingredients: Whole wheat flour, Sugar... Energy: 468 kcal...)"
+                      />
+                      <label className="field-label" style={{ marginTop: 8 }}>
+                        Ingredients list (comma-separated, editable)
+                        <textarea
+                          className="ocr-text"
+                          style={{ minHeight: 65, marginTop: 4 }}
+                          value={manualIngredients}
+                          onChange={(e) => setManualIngredients(e.target.value)}
+                          placeholder="Ingredients extracted from label"
+                        />
+                      </label>
+                    </div>
+                  )}
 
                   {ocrNotes.length > 0 && (
                     <div className="inline-message">
@@ -1007,73 +1428,7 @@ function App() {
                     </div>
                   )}
 
-                  <div className="ocr-parsed-box">
-                    <b>Candidate nutrition values (editable · leave blank if unknown)</b>
-                    <div className="ocr-nutrition-grid">
-                      {(
-                        [
-                          ['energy', 'Energy (kcal)'],
-                          ['sugar', 'Total sugars (g)'],
-                          ['satFat', 'Saturated fat (g)'],
-                          ['sodium', 'Sodium (mg)'],
-                          ['fibre', 'Fibre (g)'],
-                          ['protein', 'Protein (g)'],
-                        ] as [keyof NutritionFacts, string][]
-                      ).map(([key, label]) => (
-                        <label key={key} className="field-label">
-                          {label}
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            placeholder="Unknown"
-                            value={ocrNutrition[key] ?? ''}
-                            onChange={(e) => {
-                              const raw = e.target.value.trim();
-                              const val = raw === '' ? null : Number(raw);
-                              setOcrNutrition((prev) => ({
-                                ...prev,
-                                [key]: val !== null && Number.isFinite(val) ? val : null,
-                              }));
-                            }}
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    {ocrAllergens.length > 0 && (
-                      <p className="helper">
-                        Candidate allergen keywords found: <strong>{ocrAllergens.join(', ')}</strong>.
-                        Always check the pack’s official allergen statement.
-                      </p>
-                    )}
-
-                    <label className="field-label">
-                      Product name to attach this label to
-                      <input
-                        value={manualName}
-                        onChange={(e) => setManualName(e.target.value)}
-                        placeholder="Enter product name"
-                      />
-                    </label>
-                    <label className="field-label">
-                      Ingredients (comma-separated, editable)
-                      <textarea
-                        value={manualIngredients}
-                        onChange={(e) => setManualIngredients(e.target.value)}
-                        placeholder="Ingredients extracted from OCR or entered manually"
-                      />
-                    </label>
-                    <button
-                      className="primary"
-                      disabled={!manualName.trim()}
-                      onClick={() => saveManualProduct(true)}
-                    >
-                      Save label as unverified product
-                    </button>
-                  </div>
-
-                  {message && (
+                  {message && !busy && (
                     <div className="inline-message">
                       <CircleHelp size={15} />
                       <span>{message}</span>
@@ -1105,6 +1460,11 @@ function App() {
               <ProductDetail
                 product={selected}
                 prefs={prefs}
+                language={language}
+                onSelectProduct={(next) => {
+                  setProducts((prev) => [next, ...prev.filter((x) => x.id !== next.id)]);
+                  setSelected(next);
+                }}
                 onConfirmVariant={() => confirmProductVariant(selected.id)}
                 onAdd={() => addBasket(selected)}
                 onClose={() => setSelected(null)}
@@ -1587,18 +1947,32 @@ function speakSummary(p: Product, score: number | null, language: 'en' | 'hi') {
 function ProductDetail({
   product: p,
   prefs,
+  language,
+  onSelectProduct,
   onConfirmVariant,
   onAdd,
   onClose,
 }: {
   product: Product;
   prefs: string[];
+  language: 'en' | 'hi';
+  onSelectProduct: (next: Product) => void;
   onConfirmVariant: () => void;
   onAdd: () => void;
   onClose: () => void;
 }) {
   const score = getEffectiveScore(p);
   const [tab, setTab] = useState<'overview' | 'ingredients' | 'nutrition'>('overview');
+  const additiveInsights = useMemo(() => explainIngredients(p.ingredients), [p.ingredients]);
+  const mlInsight = useMemo(
+    () =>
+      p.ingredients.length
+        ? predictProductInsights(p.name, p.brand, p.ingredients.join(', '))
+        : null,
+    [p.name, p.brand, p.ingredients]
+  );
+  const categoryBenchmark = useMemo(() => getCategoryBenchmark(p.category), [p.category]);
+  const swaps = useMemo(() => findHealthierSwaps(p, 3), [p]);
 
   const ingredientBlob = p.ingredients.join(' ').toLowerCase();
   const preferenceFlags = prefs.filter((x) => {
@@ -1746,6 +2120,32 @@ function ProductDetail({
                 ? p.allergens.join(' · ')
                 : 'No allergen declaration listed in this record. This does not guarantee allergen-free status.'}
             </p>
+            {swaps.length > 0 && (
+              <div className="swaps-box">
+                <h4>Better Indian options in {p.category}</h4>
+                <div className="swaps-list">
+                  {swaps.map((s) => {
+                    const sScore = getEffectiveScore(s);
+                    return (
+                      <button
+                        type="button"
+                        key={s.id}
+                        className="swap-card"
+                        onClick={() => onSelectProduct(s)}
+                      >
+                        <div>
+                          <b>{s.name}</b>
+                          <small>{s.brand}</small>
+                        </div>
+                        <span className="swap-score">
+                          {sScore === null ? '—' : `${sScore}/100`} <ChevronRight size={13} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1761,6 +2161,40 @@ function ProductDetail({
             ) : (
               <p>Ingredient data unavailable. Check the physical pack.</p>
             )}
+            {additiveInsights.length > 0 && (
+              <div className="additive-list">
+                <h4>Detected Indian additives & key ingredients</h4>
+                {additiveInsights.map((item) => (
+                  <div className="additive-card" key={item.id}>
+                    <b>
+                      {item.title} <span>{item.role}</span>
+                    </b>
+                    <p>{language === 'hi' ? item.hi : item.en}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            {mlInsight &&
+              (mlInsight.hfssSignals.highSugarProb >= 65 ||
+                mlInsight.hfssSignals.highSatFatProb >= 65 ||
+                mlInsight.hfssSignals.highSodiumProb >= 65) && (
+                <div className="ml-advisory">
+                  <b>Trained ingredient-pattern advisory</b>
+                  <small>
+                    Based on 852 Indian SKUs, this ingredient mix frequently aligns with:
+                    {mlInsight.hfssSignals.highSugarProb >= 65
+                      ? ` >10 g sugar/100g (${mlInsight.hfssSignals.highSugarProb}%)`
+                      : ''}
+                    {mlInsight.hfssSignals.highSatFatProb >= 65
+                      ? ` >4 g sat fat/100g (${mlInsight.hfssSignals.highSatFatProb}%)`
+                      : ''}
+                    {mlInsight.hfssSignals.highSodiumProb >= 65
+                      ? ` >400 mg sodium/100g (${mlInsight.hfssSignals.highSodiumProb}%)`
+                      : ''}
+                    . Verify actual numbers in the Nutrition tab or pack.
+                  </small>
+                </div>
+              )}
             <p className="small-muted">
               Ingredient order and wording should be checked against the exact pack.
             </p>
@@ -1787,6 +2221,18 @@ function ProductDetail({
                 </div>
               ))}
             </div>
+            {categoryBenchmark && (
+              <div className="benchmark-box">
+                <b>
+                  Indian {p.category} dataset reference ({categoryBenchmark.count} SKUs, per 100 g)
+                </b>
+                <small>
+                  Median Sugar: {categoryBenchmark.sugar?.median ?? '—'} g · Median Sat Fat:{' '}
+                  {categoryBenchmark.satFat?.median ?? '—'} g · Median Sodium:{' '}
+                  {categoryBenchmark.sodium?.median ?? '—'} mg
+                </small>
+              </div>
+            )}
           </div>
         )}
 

@@ -1,0 +1,282 @@
+export interface WorkersAiBinding {
+  run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface VisionEnv {
+  AI?: WorkersAiBinding;
+  GEMINI_API_KEY?: string;
+  GROQ_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+}
+
+export type VisionDraft = {
+  productName: string | null;
+  brand: string | null;
+  packSize: string | null;
+  ingredients: string[];
+  allergens: string[];
+  nutrition: {
+    energy: number | null;
+    sugar: number | null;
+    satFat: number | null;
+    sodium: number | null;
+    fibre: number | null;
+    protein: number | null;
+  };
+  rawText: string | null;
+};
+
+export type VisionExtractResult = {
+  available: boolean;
+  provider?: string;
+  notice?: string;
+  draft?: VisionDraft;
+};
+
+const LABEL_EXTRACTION_PROMPT = [
+  'You are reading a packaged food label photo.',
+  'Transcribe ONLY what is visibly printed on the label. NEVER guess or invent missing numbers or ingredients.',
+  'Return strictly valid JSON matching this exact structure:',
+  '{',
+  '  "productName": string | null,',
+  '  "brand": string | null,',
+  '  "packSize": string | null,',
+  '  "ingredients": string[],',
+  '  "allergens": string[],',
+  '  "energyKcalPer100g": number | null,',
+  '  "sugarGPer100g": number | null,',
+  '  "satFatGPer100g": number | null,',
+  '  "sodiumMgPer100g": number | null,',
+  '  "fibreGPer100g": number | null,',
+  '  "proteinGPer100g": number | null,',
+  '  "rawText": string | null',
+  '}',
+  'Rules:',
+  '- Extract values per 100g or per 100ml if printed. If only per-serving values are visible without serving weight or if any value is blurry/missing, set that number to null.',
+  '- If Salt (g) is given instead of Sodium (mg), convert Salt(g) * 400 to sodiumMgPer100g, otherwise null.',
+  '- Split ingredients into clean individual strings in pack order.',
+].join('\n');
+
+const numOrNull = (x: unknown): number | null => {
+  if (x === undefined || x === null || x === '') return null;
+  const n = Number(x);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+};
+
+function parseLooseJson(text: string): Record<string, unknown> {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const slice = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(slice) as Record<string, unknown>;
+}
+
+function normalizeDraft(parsed: Record<string, unknown>): VisionDraft {
+  return {
+    productName: typeof parsed.productName === 'string' && parsed.productName.trim() ? parsed.productName.trim() : null,
+    brand: typeof parsed.brand === 'string' && parsed.brand.trim() ? parsed.brand.trim() : null,
+    packSize: typeof parsed.packSize === 'string' && parsed.packSize.trim() ? parsed.packSize.trim() : null,
+    ingredients: Array.isArray(parsed.ingredients)
+      ? parsed.ingredients.map((s) => String(s).trim()).filter(Boolean)
+      : [],
+    allergens: Array.isArray(parsed.allergens)
+      ? parsed.allergens.map((s) => String(s).trim()).filter(Boolean)
+      : [],
+    nutrition: {
+      energy: numOrNull(parsed.energyKcalPer100g),
+      sugar: numOrNull(parsed.sugarGPer100g),
+      satFat: numOrNull(parsed.satFatGPer100g),
+      sodium: numOrNull(parsed.sodiumMgPer100g),
+      fibre: numOrNull(parsed.fibreGPer100g),
+      protein: numOrNull(parsed.proteinGPer100g),
+    },
+    rawText: typeof parsed.rawText === 'string' ? parsed.rawText : null,
+  };
+}
+
+async function tryGemini(cleanB64: string, apiKey: string): Promise<VisionDraft | null> {
+  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: LABEL_EXTRACTION_PROMPT },
+                  { inlineData: { mimeType: 'image/jpeg', data: cleanB64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const body = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = body.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) return normalizeDraft(parseLooseJson(text));
+    } catch {
+      // Try next model/provider.
+    }
+  }
+  return null;
+}
+
+async function tryOpenAiCompatibleVision(
+  endpoint: string,
+  apiKey: string,
+  model: string,
+  dataUrl: string,
+  extraHeaders?: Record<string, string>
+): Promise<VisionDraft | null> {
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+        ...(extraHeaders || {}),
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 900,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: LABEL_EXTRACTION_PROMPT },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = body.choices?.[0]?.message?.content;
+    if (text) return normalizeDraft(parseLooseJson(text));
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function tryWorkersAi(ai: WorkersAiBinding, dataUrl: string): Promise<VisionDraft | null> {
+  const model = '@cf/meta/llama-3.2-11b-vision-instruct';
+  const payload = {
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: LABEL_EXTRACTION_PROMPT },
+          { type: 'image_url', image_url: { url: dataUrl } },
+        ],
+      },
+    ],
+    max_tokens: 900,
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const result = (await ai.run(model, payload)) as { response?: unknown };
+      const raw = typeof result?.response === 'string' ? result.response : JSON.stringify(result?.response ?? result);
+      if (raw) return normalizeDraft(parseLooseJson(raw));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (attempt === 0 && /agree|license|terms/i.test(msg)) {
+        try {
+          await ai.run(model, { prompt: 'agree' });
+          continue;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+export function getConfiguredProviders(env: VisionEnv): string[] {
+  const list: string[] = [];
+  if (env.GEMINI_API_KEY) list.push('Gemini Vision');
+  if (env.GROQ_API_KEY) list.push('Groq Llama Vision');
+  if (env.OPENROUTER_API_KEY) list.push('OpenRouter Vision');
+  if (env.AI) list.push('Cloudflare Workers AI');
+  return list;
+}
+
+/**
+ * Tries configured free-tier Vision AI providers in order (Gemini -> Groq -> OpenRouter -> Workers AI)
+ * and falls back cleanly if none are configured or available.
+ */
+export async function extractLabelWithProviders(
+  rawBase64: string,
+  env: VisionEnv
+): Promise<VisionExtractResult> {
+  const cleanB64 = rawBase64.replace(/^data:[^;]+;base64,/, '').trim();
+  const dataUrl = `data:image/jpeg;base64,${cleanB64}`;
+
+  if (env.GEMINI_API_KEY) {
+    const draft = await tryGemini(cleanB64, env.GEMINI_API_KEY);
+    if (draft) return { available: true, provider: 'Gemini Vision', draft };
+  }
+
+  if (env.GROQ_API_KEY) {
+    for (const model of [
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'llama-3.2-11b-vision-preview',
+    ]) {
+      const draft = await tryOpenAiCompatibleVision(
+        'https://api.groq.com/openai/v1/chat/completions',
+        env.GROQ_API_KEY,
+        model,
+        dataUrl
+      );
+      if (draft) return { available: true, provider: 'Groq Llama Vision', draft };
+    }
+  }
+
+  if (env.OPENROUTER_API_KEY) {
+    for (const model of [
+      'meta-llama/llama-3.2-11b-vision-instruct:free',
+      'qwen/qwen2.5-vl-32b-instruct:free',
+    ]) {
+      const draft = await tryOpenAiCompatibleVision(
+        'https://openrouter.ai/api/v1/chat/completions',
+        env.OPENROUTER_API_KEY,
+        model,
+        dataUrl,
+        { 'HTTP-Referer': 'https://swadwise.app', 'X-Title': 'Swadwise Food Label Analyzer' }
+      );
+      if (draft) return { available: true, provider: 'OpenRouter Vision', draft };
+    }
+  }
+
+  if (env.AI) {
+    const draft = await tryWorkersAi(env.AI, dataUrl);
+    if (draft) return { available: true, provider: 'Cloudflare Workers AI', draft };
+  }
+
+  return {
+    available: false,
+    notice:
+      'No cloud Vision API responded (configure GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or Cloudflare Workers AI). Using on-device OCR.',
+  };
+}

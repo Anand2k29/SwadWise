@@ -1,4 +1,5 @@
 import { createWorker } from 'tesseract.js';
+import { drawFileToWhiteCanvas } from './imageUtils';
 import { preprocessLabelImage, reconstructOcrRows, type OcrBoxItem } from './ocrParser';
 
 export type OcrEngineChoice = 'auto' | 'paddle' | 'tesseract';
@@ -22,20 +23,41 @@ type PaddleInstance = {
 
 let paddleSingletonPromise: Promise<PaddleInstance> | null = null;
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(id);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(id);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function getPaddleOcr(): Promise<PaddleInstance> {
   if (!paddleSingletonPromise) {
     paddleSingletonPromise = (async () => {
       const { PaddleOCR } = await import('@paddleocr/paddleocr-js');
-      const instance = await PaddleOCR.create({
-        lang: 'en',
-        ocrVersion: 'PP-OCRv5',
-        worker: true,
-        ortOptions: {
-          backend: 'auto',
-          wasmPaths: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/',
-          simd: true,
-        },
-      });
+      // Worker mode in @paddleocr/paddleocr-js v0.4.2 uses onnxruntime-web@1.24.3 WASM.
+      const instance = await withTimeout(
+        PaddleOCR.create({
+          lang: 'en',
+          ocrVersion: 'PP-OCRv5',
+          worker: true,
+          ortOptions: {
+            backend: 'wasm',
+            wasmPaths: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/',
+            simd: true,
+          },
+        }),
+        10_000,
+        'PaddleOCR init'
+      );
       return instance as unknown as PaddleInstance;
     })().catch((err) => {
       paddleSingletonPromise = null;
@@ -45,7 +67,9 @@ async function getPaddleOcr(): Promise<PaddleInstance> {
   return paddleSingletonPromise;
 }
 
-async function runTesseractOcr(file: File): Promise<{ text: string; elapsedMs: number; confidence: number | null }> {
+async function runTesseractOcr(
+  file: File | Blob
+): Promise<{ text: string; elapsedMs: number; confidence: number | null }> {
   const started = performance.now();
   const prepared = await preprocessLabelImage(file);
   const worker = await createWorker('eng');
@@ -63,11 +87,11 @@ async function runTesseractOcr(file: File): Promise<{ text: string; elapsedMs: n
 
 /**
  * Runs the best available open-source on-device OCR engine.
- * Prefers official PaddleOCR PP-OCRv5 (ONNX/WASM) with spatial row reconstruction,
- * and falls back automatically to contrast-preprocessed Tesseract.js if needed.
+ * Tries PaddleOCR PP-OCRv5 (with a 10s init / 12s predict timeout),
+ * then falls back reliably to contrast-preprocessed Tesseract.js.
  */
 export async function runOnDeviceOcr(
-  file: File,
+  file: File | Blob,
   preferred: OcrEngineChoice = 'auto'
 ): Promise<OnDeviceOcrResult> {
   if (preferred === 'tesseract') {
@@ -84,7 +108,12 @@ export async function runOnDeviceOcr(
   try {
     const started = performance.now();
     const paddle = await getPaddleOcr();
-    const results = await paddle.predict(file);
+    const canvas = await drawFileToWhiteCanvas(file, {
+      minWidth: 1000,
+      maxWidth: 1800,
+      padding: 8,
+    });
+    const results = await withTimeout(paddle.predict(canvas), 12_000, 'PaddleOCR predict');
     const first = results[0];
     const items = first?.items ?? [];
     const text = reconstructOcrRows(items);

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { explainIngredients } from '../src/data/indianAdditives.ts';
 import { calculateScore, scoreLabel } from '../src/lib/score.ts';
 import { parseNutritionLabelText, reconstructOcrRows } from '../src/lib/ocrParser.ts';
+import {
+  findHealthierSwaps,
+  getCategoryBenchmark,
+  predictProductInsights,
+  searchIndianCatalog,
+} from '../src/lib/trainedModels.ts';
 import worker from '../worker/index.ts';
 
 test('calculateScore returns null when any nutrition field is missing', () => {
@@ -60,6 +67,33 @@ test('parseNutritionLabelText extracts ingredients, nutrition, salt-to-sodium, a
   assert.ok(parsed.ingredients.some((i) => /whole wheat flour/i.test(i)));
   assert.ok(parsed.detectedAllergens.some((a) => /milk/i.test(a)));
   assert.ok(parsed.detectedAllergens.some((a) => /wheat/i.test(a)));
+});
+
+test('trained Indian ML models classify category, flag sugar/satFat patterns, and search 852 SKUs', () => {
+  const prediction = predictProductInsights(
+    'Parle Hide & Seek Chocolate Chip Cookies',
+    'PARLE',
+    'Refined wheat flour (maida), sugar, refined palm oil, invert sugar syrup, raising agents 500(ii), soy lecithin 322'
+  );
+  assert.equal(prediction.predictedCategory, 'Biscuits');
+  assert.ok(prediction.categoryConfidence >= 60);
+  assert.ok(prediction.hfssSignals.highSugarProb >= 60);
+
+  const hits = searchIndianCatalog('Hide & Seek', 5);
+  assert.ok(hits.length > 0);
+  assert.equal(hits[0].matchType, 'indian-dataset');
+
+  const bench = getCategoryBenchmark('Biscuits');
+  assert.ok(bench !== null && bench.count > 50);
+
+  const swaps = findHealthierSwaps(hits[0], 3);
+  assert.ok(swaps.length > 0);
+  assert.equal(swaps[0].category, 'Biscuits');
+
+  const additives = explainIngredients(['Maida', 'INS 500(ii)', 'Soy lecithin 322', 'Invert sugar syrup']);
+  assert.ok(additives.some((a) => a.id === 'ins-500-503'));
+  assert.ok(additives.some((a) => a.id === 'ins-322'));
+  assert.ok(additives.some((a) => a.id === 'hidden-sugars'));
 });
 
 test('worker /api/health, /api/ocr/extract fallback, and /api/product/:barcode respond cleanly', async () => {

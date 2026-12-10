@@ -23,10 +23,12 @@ export async function lookupBarcode(code: string): Promise<LookupResult> {
 
 export type WorkerAiExtractResponse = {
   available: boolean;
+  provider?: string;
   notice?: string;
   draft?: {
     productName: string | null;
     brand: string | null;
+    packSize?: string | null;
     ingredients: string[];
     allergens: string[];
     nutrition: NutritionFacts;
@@ -45,7 +47,7 @@ export async function extractLabelWithWorkersAi(imageBase64: string): Promise<Wo
   if (!contentType.includes('application/json')) {
     return {
       available: false,
-      notice: 'Cloudflare Worker API is not active on /api/*. Run "npm run cf:dev" or deploy to Cloudflare.',
+      notice: 'Cloudflare Worker API is not active on /api/*. Using on-device OCR.',
     };
   }
 

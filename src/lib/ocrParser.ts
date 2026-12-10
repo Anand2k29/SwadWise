@@ -1,4 +1,5 @@
 import type { NutritionFacts } from '../types';
+import { drawFileToWhiteCanvas } from './imageUtils';
 
 export type OcrBoxItem = {
   poly: Array<[number, number]>;
@@ -17,7 +18,6 @@ export type ParsedLabelDraft = {
 /**
  * Reconstructs reading order from PaddleOCR detection boxes by grouping
  * items on similar vertical baselines and sorting each row left-to-right.
- * This preserves "Nutrient ... Value" pairs in nutrition tables.
  */
 export function reconstructOcrRows(items: OcrBoxItem[]): string {
   const positioned = items
@@ -70,39 +70,23 @@ export function reconstructOcrRows(items: OcrBoxItem[]): string {
 
 /**
  * Upscales, converts to grayscale, and stretches contrast on a label photo
- * before Tesseract.js runs so small or low-contrast packaging text reads cleaner.
+ * before Tesseract.js runs using HTMLImageElement (compatible with all formats).
  */
-export async function preprocessLabelImage(file: File): Promise<Blob | File> {
-  if (typeof document === 'undefined' || typeof createImageBitmap === 'undefined') {
+export async function preprocessLabelImage(file: File | Blob): Promise<Blob> {
+  if (typeof document === 'undefined') {
     return file;
   }
 
   try {
-    const bitmap = await createImageBitmap(file);
-    const minTargetWidth = 1400;
-    const maxTargetWidth = 2000;
-    const scale =
-      bitmap.width < minTargetWidth
-        ? Math.min(2.5, minTargetWidth / Math.max(1, bitmap.width))
-        : bitmap.width > maxTargetWidth
-          ? maxTargetWidth / bitmap.width
-          : 1;
+    const canvas = await drawFileToWhiteCanvas(file, {
+      minWidth: 1400,
+      maxWidth: 2000,
+      padding: 12,
+    });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return file;
 
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      bitmap.close();
-      return file;
-    }
-
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-
+    const { width, height } = canvas;
     const imageData = ctx.getImageData(0, 0, width, height);
     const data = imageData.data;
 
@@ -138,23 +122,14 @@ export async function preprocessLabelImage(file: File): Promise<Blob | File> {
 }
 
 /**
- * Resizes and compresses a label photo to JPEG base64 for optional Cloudflare Workers AI extraction.
+ * Resizes and compresses a label photo to JPEG base64 for Cloudflare Workers AI extraction.
  */
-export async function compressImageToBase64(file: File, maxDimension = 1280): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    bitmap.close();
-    throw new Error('Canvas unavailable');
-  }
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
+export async function compressImageToBase64(file: File | Blob, maxDimension = 1280): Promise<string> {
+  const canvas = await drawFileToWhiteCanvas(file, {
+    minWidth: 400,
+    maxWidth: maxDimension,
+    padding: 0,
+  });
   const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
   return dataUrl.split(',')[1] || '';
 }
@@ -185,10 +160,6 @@ const ALLERGEN_KEYWORDS: { pattern: RegExp; label: string }[] = [
   { pattern: /\b(egg|albumen)\b/i, label: 'Egg (keyword match)' },
 ];
 
-/**
- * Parses raw OCR label text into candidate ingredients and nutrition fields.
- * Missing or ambiguous fields strictly stay null so nothing is fabricated.
- */
 export function parseNutritionLabelText(rawText: string): ParsedLabelDraft {
   const cleaned = rawText.replace(/\r/g, '\n');
   const notes: string[] = [];

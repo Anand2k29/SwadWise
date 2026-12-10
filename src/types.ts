@@ -1,4 +1,8 @@
-export type MatchSource = 'prototype-catalogue' | 'open-food-facts' | 'user-entered';
+export type MatchSource =
+  | 'prototype-catalogue'
+  | 'open-food-facts'
+  | 'indian-dataset'
+  | 'user-entered';
 
 export type NutritionFacts = {
   energy: number | null;

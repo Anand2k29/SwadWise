@@ -26,3 +26,70 @@
 .camera-controls{position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px}
 .camera-controls .camera-close{position:static}
 .camera-pill{border:0;background:#0009;color:#fff;height:32px;padding:0 10px;border-radius:16px;font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
+.search-badge{display:inline-flex;align-items:center;gap:5px;padding:0 12px;border:1px solid #dfe5dc;border-radius:9px;background:#f8faf5;color:#52734a;font-size:11px;font-weight:700}
+.catalog-results{margin-top:8px;border:1px solid #e5eae1;border-radius:10px;overflow:hidden;max-height:240px;overflow-y:auto;background:#fff}
+.catalog-result-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-bottom:1px solid #eff1ed;background:#fff;text-align:left;color:#34483e}
+.catalog-result-row:last-child{border-bottom:0}
+.catalog-result-row:hover{background:#f7f9f4}
+.catalog-result-row b{display:block;font-size:10px}
+.catalog-result-row small{display:block;font-size:8px;color:#87948a;margin-top:2px}
+.ml-advisory{margin:10px 0;padding:10px 12px;background:#f2f6eb;border:1px solid #d9e4ca;border-radius:9px}
+.ml-advisory b{display:block;font-size:10px;color:#274c39}
+.ml-advisory small{display:block;font-size:9px;color:#5a6e5e;margin-top:3px;line-height:1.5}
+.additive-list{margin-top:12px}
+.additive-card{background:#fafbf8;border:1px solid #e7ece1;border-radius:8px;padding:9px 11px;margin-bottom:7px}
+.additive-card b{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:#294839}
+.additive-card b span{font-size:8px;font-weight:700;color:#6d845f;background:#edf3e6;padding:2px 6px;border-radius:10px}
+.additive-card p{margin:4px 0 0;font-size:9px;line-height:1.5;color:#68776c}
+.benchmark-box{margin-top:10px;padding:10px 12px;background:#f6f8f3;border:1px solid #e5eae1;border-radius:8px}
+.benchmark-box b{display:block;font-size:9px;color:#344b3d}
+.benchmark-box small{display:block;font-size:8px;color:#6c7b70;margin-top:3px}
+.camera-bottom-bar{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.camera-bottom-bar .secondary{background:#fffd;backdrop-filter:blur(4px)}
+.xray-fallback-banner{margin-top:12px;padding:12px 14px;background:#eef5e6;border:1px solid #cce0b8;border-radius:11px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:10px;color:#274a38}
+.xray-upload-row{display:grid;gap:12px}
+.xray-thumb-card{display:flex;align-items:center;gap:12px;background:#fafbf7;border:1px solid #e2e8dc;border-radius:12px;padding:10px}
+.xray-thumb-card img{width:84px;height:84px;object-fit:cover;border-radius:9px;border:1px solid #dfe6d8;flex:none}
+.xray-thumb-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.xray-thumb-actions .secondary{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;font-size:10px}
+.xray-report{margin-top:14px;background:#fcfdfb;border:1px solid #dfe6d8;border-radius:14px;padding:16px}
+.xray-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid #edf1e8}
+.xray-title-inputs{flex:1;min-width:200px;display:grid;gap:5px}
+.xray-name-input{border:1px solid #dfe5dc;border-radius:8px;padding:8px 10px;font:700 13px Manrope;color:#1b3e33;background:#fff;outline:none}
+.xray-brand-input{border:1px solid #e8ede4;border-radius:7px;padding:6px 10px;font-size:10px;color:#5a6b60;background:#fff;outline:none}
+.xray-name-input:focus,.xray-brand-input:focus{border-color:#71974e}
+.xray-cat-pill{display:inline-flex;align-items:center;gap:5px;background:#e6f1df;color:#25553b;border-radius:20px;padding:6px 10px;font-size:9px;font-weight:700;white-space:nowrap}
+.xray-section-label{font-size:8px;font-weight:700;letter-spacing:1.2px;color:#7f8d82;margin:14px 0 8px}
+.xray-gauge-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.xray-gauge{border-radius:10px;padding:10px 11px;border:1px solid #e4eae0;background:#fff}
+.xray-gauge.good{background:#f1f7ed;border-color:#cde0c0}
+.xray-gauge.med{background:#fff8eb;border-color:#f0dcb3}
+.xray-gauge.high{background:#fff2ee;border-color:#efc7ba}
+.xray-gauge.muted{background:#f8f9f6}
+.xray-gauge-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.xray-gauge-top small{font-size:9px;font-weight:700;color:#54655a}
+.xray-dot{width:7px;height:7px;border-radius:50%;background:#b6c0b8}
+.xray-dot.good{background:#52924c}
+.xray-dot.med{background:#d4912a}
+.xray-dot.high{background:#d45b43}
+.xray-gauge-val{display:flex;align-items:baseline;gap:5px}
+.xray-gauge-val input{width:62px;border:0;border-bottom:1px dashed #cfd8ca;background:transparent;font:800 15px Manrope;color:#223e31;padding:2px 0;outline:none}
+.xray-gauge-val input:focus{border-bottom-color:#245d4c}
+.xray-gauge-val em{font-style:normal;font-size:9px;color:#7e8c81}
+.xray-ingredients-card{margin-top:4px}
+.xray-top3{display:flex;flex-wrap:wrap;gap:6px}
+.xray-top3-chip{background:#fff;border:1px solid #dfe6d8;border-radius:20px;padding:5px 10px;font-size:10px;color:#294638}
+.xray-top3-chip b{color:#245d4c;margin-right:3px}
+.xray-more-ing{display:block;font-size:9px;color:#7a887d;margin-top:6px;line-height:1.5}
+.xray-chip-row{display:flex;flex-wrap:wrap;gap:6px}
+.xray-additive-pill{display:inline-flex;align-items:center;gap:4px;background:#fff4dc;border:1px solid #eed9a8;color:#7d581c;border-radius:16px;padding:4px 9px;font-size:9px;font-weight:600}
+.xray-actions-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #edf1e8}
+.xray-raw-drawer{margin-top:10px;padding-top:8px;border-top:1px dashed #dfe5dc}
+.swaps-box{margin-top:14px;padding-top:12px;border-top:1px solid #edf0e9}
+.swaps-list{display:grid;gap:7px}
+.swap-card{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:9px 11px;border:1px solid #e2eadc;border-radius:10px;background:#f7faf4;text-align:left;color:#264536}
+.swap-card:hover{background:#edf4e6}
+.swap-card b{display:block;font-size:10px}
+.swap-card small{display:block;font-size:8px;color:#79877c;margin-top:2px}
+.swap-score{display:inline-flex;align-items:center;gap:3px;font:800 11px Manrope;color:#3d7247;white-space:nowrap}
+@media(max-width:760px){.xray-gauge-grid{grid-template-columns:repeat(2,1fr)}}

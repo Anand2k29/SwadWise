@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "swadwise-prototype",
+  "name": "swadwise",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-09",
   "assets": {
@@ -16,3 +16,4 @@
     "enabled": true
   }
 }
+
