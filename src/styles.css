@@ -224,3 +224,40 @@
   .scan-frame,.scan-laser,.xray-optical-beam,.xray-report,.xray-verdict-banner .score-circle,.score-panel .score-circle,.xray-takeaway,.detail-card{animation:none!important;opacity:1!important;transform:none!important}
   .xray-gauge,.xray-additive-explain,.swap-card,.xray-listen-btn{transition:none!important}
 }
+
+/* Responsive Desktop & Mobile Positioning Polish */
+.scan-layout.xray-active{grid-template-columns:minmax(0,1fr)}
+.scan-layout.xray-active .side-note{display:none}
+.xray-header{align-items:center}
+.xray-title-inputs{display:grid;grid-template-columns:1.25fr .75fr;gap:12px}
+.xray-columns{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);gap:22px;align-items:start;margin-top:6px}
+.xray-col-main,.xray-col-side{min-width:0}
+.xray-col-main .xray-section-label:first-child,.xray-col-side .xray-section-label:first-child{margin-top:8px!important}
+.xray-gauge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.xray-actions-row{justify-content:space-between;align-items:center}
+
+@media(min-width:1180px){
+  .xray-gauge-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+@media(max-width:960px){
+  .xray-columns{grid-template-columns:1fr;gap:14px}
+  .xray-title-inputs{grid-template-columns:1fr}
+}
+
+@media(max-width:760px){
+  .main{padding-bottom:96px}
+  .xray-report{padding:13px;border-radius:12px}
+  .xray-verdict-banner{padding:13px;gap:12px}
+  .xray-score-ring-wrap{min-width:0;align-items:flex-start}
+  .xray-verdict-banner h3{font-size:18px}
+  .xray-listen-btn{width:100%;justify-content:center}
+  .xray-thumb-card{flex-wrap:wrap;justify-content:flex-start}
+  .xray-thumb-actions{flex:1;min-width:160px}
+  .xray-gauge-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .xray-gauge-val input{width:64px!important;font-size:19px!important}
+  .xray-takeaway{padding:11px 12px}
+  .xray-actions-row{flex-direction:column;align-items:stretch}
+  .xray-save-btn,.xray-actions-row .secondary{width:100%;justify-content:center;text-align:center}
+  .ocr-engine-row{align-items:flex-start}
+}

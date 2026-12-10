@@ -1135,7 +1135,17 @@ function App() {
                 </div>
               </div>
             ) : (
-              <div className="scan-layout">
+              <div
+                className={
+                  ocrText ||
+                  manualIngredients ||
+                  Object.values(ocrNutrition).some((v) => v !== null) ||
+                  manualName ||
+                  manualBrand
+                    ? 'scan-layout xray-active'
+                    : 'scan-layout'
+                }
+              >
                 <div className="panel">
                   <div className="panel-title">
                     <div>
@@ -1331,146 +1341,156 @@ function App() {
                         )}
                       </div>
 
-                      {xrayTakeaways.length > 0 && (
-                        <div className="xray-takeaways">
-                          <div className="xray-section-label">IN SIMPLE WORDS (PER 100 G)</div>
-                          <div className="xray-takeaway-list">
-                            {xrayTakeaways.map((item, idx) => (
-                              <div key={idx} className={`xray-takeaway ${item.tone}`}>
-                                <span className={`xray-badge-pill ${item.tone}`}>
-                                  {item.tone === 'high'
-                                    ? 'Watch out'
-                                    : item.tone === 'med'
-                                      ? 'Moderate'
-                                      : item.tone === 'good'
-                                        ? 'Good'
-                                        : 'Made of'}
-                                </span>
-                                <div>
-                                  <b>{item.headline}</b>
-                                  <p>{item.detail}</p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="xray-section-label">
-                        NUTRITION NUMBERS (PER 100 G / 100 ML · TAP ANY NUMBER TO FIX)
-                      </div>
-                      <div className="xray-gauge-grid">
-                        {(
-                          [
-                            ['energy', 'Energy', 'kcal', null, null],
-                            ['sugar', 'Total Sugars', 'g', 5, 15],
-                            ['satFat', 'Saturated Fat', 'g', 2, 5],
-                            ['sodium', 'Sodium (Salt)', 'mg', 120, 400],
-                            ['fibre', 'Fibre', 'g', null, null],
-                            ['protein', 'Protein', 'g', null, null],
-                          ] as Array<[keyof NutritionFacts, string, string, number | null, number | null]>
-                        ).map(([key, label, unit, lowT, highT]) => {
-                          const val = ocrNutrition[key];
-                          const tone =
-                            val === null
-                              ? 'muted'
-                              : key === 'fibre' || key === 'protein'
-                                ? val >= 6
-                                  ? 'good'
-                                  : 'neutral'
-                                : lowT !== null && highT !== null
-                                  ? val >= highT
-                                    ? 'high'
-                                    : val <= lowT
-                                      ? 'good'
-                                      : 'med'
-                                  : 'neutral';
-                          const statusWord =
-                            val === null
-                              ? 'Not listed'
-                              : tone === 'high'
-                                ? 'High'
-                                : tone === 'med'
-                                  ? 'Moderate'
-                                  : tone === 'good'
-                                    ? 'Good'
-                                    : 'Listed';
-                          return (
-                            <div className={`xray-gauge ${tone}`} key={key}>
-                              <div className="xray-gauge-top">
-                                <small>{label}</small>
-                                <span className={`xray-level-tag ${tone}`}>{statusWord}</span>
-                              </div>
-                              <div className="xray-gauge-val">
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder="—"
-                                  value={val ?? ''}
-                                  onChange={(e) => {
-                                    const raw = e.target.value.trim();
-                                    const num = raw === '' ? null : Number(raw);
-                                    setOcrNutrition((prev) => ({
-                                      ...prev,
-                                      [key]: num !== null && Number.isFinite(num) ? num : null,
-                                    }));
-                                  }}
-                                />
-                                <em>{val === null ? 'Not on label' : unit}</em>
+                      <div className="xray-columns">
+                        <div className="xray-col-main">
+                          {xrayTakeaways.length > 0 && (
+                            <div className="xray-takeaways">
+                              <div className="xray-section-label">IN SIMPLE WORDS (PER 100 G)</div>
+                              <div className="xray-takeaway-list">
+                                {xrayTakeaways.map((item, idx) => (
+                                  <div key={idx} className={`xray-takeaway ${item.tone}`}>
+                                    <span className={`xray-badge-pill ${item.tone}`}>
+                                      {item.tone === 'high'
+                                        ? 'Watch out'
+                                        : item.tone === 'med'
+                                          ? 'Moderate'
+                                          : item.tone === 'good'
+                                            ? 'Good'
+                                            : 'Made of'}
+                                    </span>
+                                    <div>
+                                      <b>{item.headline}</b>
+                                      <p>{item.detail}</p>
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
+                          )}
 
-                      {xrayIngredientsList.length > 0 && (
-                        <div className="xray-ingredients-card">
-                          <div className="xray-section-label">
-                            MAIN INGREDIENTS (HEAVIEST FIRST)
-                          </div>
-                          <div className="xray-top3">
-                            {xrayIngredientsList.slice(0, 3).map((ing, idx) => (
-                              <span key={idx} className="xray-top3-chip">
-                                <b>#{idx + 1}</b> {ing}
-                              </span>
-                            ))}
-                          </div>
-                          {xrayIngredientsList.length > 3 && (
-                            <p className="xray-more-ing">
-                              <b>Other ingredients:</b> {xrayIngredientsList.slice(3).join(', ')}
-                            </p>
+                          {ocrAllergens.length > 0 && (
+                            <div className="xray-allergen-box">
+                              <ShieldCheck size={18} />
+                              <div>
+                                <b>Allergy check: {ocrAllergens.join(' · ')}</b>
+                                <p>
+                                  Always read the printed allergen box on the physical packet before
+                                  eating.
+                                </p>
+                              </div>
+                            </div>
                           )}
                         </div>
-                      )}
 
-                      {xrayAdditives.length > 0 && (
-                        <div className="xray-additives-wrap">
+                        <div className="xray-col-side">
                           <div className="xray-section-label">
-                            ADDITIVES &amp; INGREDIENTS EXPLAINED IN PLAIN WORDS
+                            NUTRITION NUMBERS (PER 100 G / 100 ML · TAP TO EDIT)
                           </div>
-                          <div className="xray-additive-cards">
-                            {xrayAdditives.map((a) => (
-                              <div key={a.id} className="xray-additive-explain">
-                                <b>
-                                  <Leaf size={13} /> {a.title} <span>{a.role}</span>
-                                </b>
-                                <p>{language === 'hi' ? a.hi : a.en}</p>
-                              </div>
-                            ))}
+                          <div className="xray-gauge-grid">
+                            {(
+                              [
+                                ['energy', 'Energy', 'kcal', null, null],
+                                ['sugar', 'Total Sugars', 'g', 5, 15],
+                                ['satFat', 'Saturated Fat', 'g', 2, 5],
+                                ['sodium', 'Sodium (Salt)', 'mg', 120, 400],
+                                ['fibre', 'Fibre', 'g', null, null],
+                                ['protein', 'Protein', 'g', null, null],
+                              ] as Array<[keyof NutritionFacts, string, string, number | null, number | null]>
+                            ).map(([key, label, unit, lowT, highT]) => {
+                              const val = ocrNutrition[key];
+                              const tone =
+                                val === null
+                                  ? 'muted'
+                                  : key === 'fibre' || key === 'protein'
+                                    ? val >= 6
+                                      ? 'good'
+                                      : 'neutral'
+                                    : lowT !== null && highT !== null
+                                      ? val >= highT
+                                        ? 'high'
+                                        : val <= lowT
+                                          ? 'good'
+                                          : 'med'
+                                      : 'neutral';
+                              const statusWord =
+                                val === null
+                                  ? 'Not listed'
+                                  : tone === 'high'
+                                    ? 'High'
+                                    : tone === 'med'
+                                      ? 'Moderate'
+                                      : tone === 'good'
+                                        ? 'Good'
+                                        : 'Listed';
+                              return (
+                                <div className={`xray-gauge ${tone}`} key={key}>
+                                  <div className="xray-gauge-top">
+                                    <small>{label}</small>
+                                    <span className={`xray-level-tag ${tone}`}>{statusWord}</span>
+                                  </div>
+                                  <div className="xray-gauge-val">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      placeholder="—"
+                                      value={val ?? ''}
+                                      onChange={(e) => {
+                                        const raw = e.target.value.trim();
+                                        const num = raw === '' ? null : Number(raw);
+                                        setOcrNutrition((prev) => ({
+                                          ...prev,
+                                          [key]: num !== null && Number.isFinite(num) ? num : null,
+                                        }));
+                                      }}
+                                    />
+                                    <em>{val === null ? 'Not on label' : unit}</em>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        </div>
-                      )}
 
-                      {ocrAllergens.length > 0 && (
-                        <div className="xray-allergen-box">
-                          <ShieldCheck size={18} />
-                          <div>
-                            <b>Allergy check: {ocrAllergens.join(' · ')}</b>
-                            <p>Always read the printed allergen box on the physical packet before eating.</p>
-                          </div>
+                          {xrayIngredientsList.length > 0 && (
+                            <div className="xray-ingredients-card">
+                              <div className="xray-section-label">
+                                MAIN INGREDIENTS (HEAVIEST FIRST)
+                              </div>
+                              <div className="xray-top3">
+                                {xrayIngredientsList.slice(0, 3).map((ing, idx) => (
+                                  <span key={idx} className="xray-top3-chip">
+                                    <b>#{idx + 1}</b> {ing}
+                                  </span>
+                                ))}
+                              </div>
+                              {xrayIngredientsList.length > 3 && (
+                                <p className="xray-more-ing">
+                                  <b>Other ingredients:</b>{' '}
+                                  {xrayIngredientsList.slice(3).join(', ')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {xrayAdditives.length > 0 && (
+                            <div className="xray-additives-wrap">
+                              <div className="xray-section-label">
+                                ADDITIVES &amp; INGREDIENTS EXPLAINED
+                              </div>
+                              <div className="xray-additive-cards">
+                                {xrayAdditives.map((a) => (
+                                  <div key={a.id} className="xray-additive-explain">
+                                    <b>
+                                      <Leaf size={13} /> {a.title} <span>{a.role}</span>
+                                    </b>
+                                    <p>{language === 'hi' ? a.hi : a.en}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
 
                       <div className="xray-actions-row">
                         <button
