@@ -3,6 +3,7 @@
   "name": "swadwise",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-09",
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

@@ -527,9 +527,14 @@ function App() {
       const result = await runOnDeviceOcr(file, engineChoice);
       applyOcrParsing(result.text);
       const confNote = result.avgConfidence !== null ? ` · avg confidence ${result.avgConfidence}%` : '';
+      const lowConfTip =
+        result.avgConfidence !== null && result.avgConfidence < 55
+          ? ' Tip: Crop closely onto the white nutrition/ingredients box or add a free Gemini/Groq key for full-packet photos.'
+          : '';
+      const fbNote = result.fallbackReason ? ` (${result.fallbackReason})` : '';
       setOcrStatusBadge(result.engineUsed.toUpperCase());
       setMessage(
-        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}.`
+        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}${fbNote}.${lowConfTip}`
       );
     } catch {
       setMessage('Could not read this image. Try rotating 90° or taking a sharper, well-lit photo.');
@@ -1240,7 +1245,7 @@ function App() {
                             placeholder="Brand (optional)"
                           />
                         </div>
-                        {mlInsights && (
+                        {mlInsights && mlInsights.categoryConfidence >= 45 && (
                           <span className="xray-cat-pill">
                             <Sparkles size={12} /> {mlInsights.predictedCategory} ·{' '}
                             {mlInsights.categoryConfidence}% ML match

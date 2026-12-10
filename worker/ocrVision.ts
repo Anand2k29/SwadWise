@@ -177,8 +177,10 @@ async function tryOpenAiCompatibleVision(
   return null;
 }
 
-async function tryWorkersAi(ai: WorkersAiBinding, dataUrl: string): Promise<VisionDraft | null> {
-  const model = '@cf/meta/llama-3.2-11b-vision-instruct';
+async function tryWorkersAi(
+  ai: WorkersAiBinding,
+  dataUrl: string
+): Promise<{ draft: VisionDraft | null; error?: string }> {
   const payload = {
     messages: [
       {
@@ -192,25 +194,40 @@ async function tryWorkersAi(ai: WorkersAiBinding, dataUrl: string): Promise<Visi
     max_tokens: 900,
   };
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const result = (await ai.run(model, payload)) as { response?: unknown };
-      const raw = typeof result?.response === 'string' ? result.response : JSON.stringify(result?.response ?? result);
-      if (raw) return normalizeDraft(parseLooseJson(raw));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (attempt === 0 && /agree|license|terms/i.test(msg)) {
-        try {
-          await ai.run(model, { prompt: 'agree' });
-          continue;
-        } catch {
-          return null;
+  let lastError = '';
+
+  // Try Mistral Small 3.1 Vision first (no Meta license gate), then Llama 3.2 Vision.
+  for (const model of [
+    '@cf/mistralai/mistral-small-3.1-24b-instruct',
+    '@cf/meta/llama-3.2-11b-vision-instruct',
+  ]) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = (await ai.run(model, payload)) as { response?: unknown };
+        const raw =
+          typeof result?.response === 'string'
+            ? result.response
+            : JSON.stringify(result?.response ?? result);
+        if (raw) {
+          return { draft: normalizeDraft(parseLooseJson(raw)) };
         }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        lastError = `${model.split('/').pop()}: ${msg}`;
+        if (attempt === 0 && model.includes('llama-3.2') && /agree|license|5016|terms/i.test(msg)) {
+          try {
+            await ai.run(model, { prompt: 'agree' });
+            continue;
+          } catch {
+            break;
+          }
+        }
+        break;
       }
-      return null;
     }
   }
-  return null;
+
+  return { draft: null, error: lastError || undefined };
 }
 
 export function getConfiguredProviders(env: VisionEnv): string[] {
@@ -269,14 +286,17 @@ export async function extractLabelWithProviders(
     }
   }
 
+  let workersAiErr: string | undefined;
   if (env.AI) {
-    const draft = await tryWorkersAi(env.AI, dataUrl);
-    if (draft) return { available: true, provider: 'Cloudflare Workers AI', draft };
+    const res = await tryWorkersAi(env.AI, dataUrl);
+    if (res.draft) return { available: true, provider: 'Cloudflare Workers AI', draft: res.draft };
+    workersAiErr = res.error;
   }
 
   return {
     available: false,
-    notice:
-      'No cloud Vision API responded (configure GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or Cloudflare Workers AI). Using on-device OCR.',
+    notice: workersAiErr
+      ? `Cloud Vision fallback (${workersAiErr.slice(0, 120)}). Using on-device PaddleOCR/Tesseract.`
+      : 'No cloud Vision API configured (add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY). Using on-device OCR.',
   };
 }

@@ -10,6 +10,7 @@ export type OnDeviceOcrResult = {
   elapsedMs: number;
   lineCount: number;
   avgConfidence: number | null;
+  fallbackReason?: string;
 };
 
 type PaddleInstance = {
@@ -25,7 +26,7 @@ let paddleSingletonPromise: Promise<PaddleInstance> | null = null;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const id = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    const id = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms);
     promise.then(
       (v) => {
         clearTimeout(id);
@@ -43,7 +44,8 @@ async function getPaddleOcr(): Promise<PaddleInstance> {
   if (!paddleSingletonPromise) {
     paddleSingletonPromise = (async () => {
       const { PaddleOCR } = await import('@paddleocr/paddleocr-js');
-      // Worker mode in @paddleocr/paddleocr-js v0.4.2 uses onnxruntime-web@1.24.3 WASM.
+      // Use numThreads: 1 so WASM works without COOP/COEP headers on Workers Static Assets,
+      // and allow 30s for first-time ONNX model download + graph compilation.
       const instance = await withTimeout(
         PaddleOCR.create({
           lang: 'en',
@@ -53,9 +55,10 @@ async function getPaddleOcr(): Promise<PaddleInstance> {
             backend: 'wasm',
             wasmPaths: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/',
             simd: true,
+            numThreads: 1,
           },
         }),
-        10_000,
+        30_000,
         'PaddleOCR init'
       );
       return instance as unknown as PaddleInstance;
@@ -87,7 +90,7 @@ async function runTesseractOcr(
 
 /**
  * Runs the best available open-source on-device OCR engine.
- * Tries PaddleOCR PP-OCRv5 (with a 10s init / 12s predict timeout),
+ * Tries PaddleOCR PP-OCRv5 (30s first-run init / 25s predict timeout, single-thread WASM),
  * then falls back reliably to contrast-preprocessed Tesseract.js.
  */
 export async function runOnDeviceOcr(
@@ -113,7 +116,7 @@ export async function runOnDeviceOcr(
       maxWidth: 1800,
       padding: 8,
     });
-    const results = await withTimeout(paddle.predict(canvas), 12_000, 'PaddleOCR predict');
+    const results = await withTimeout(paddle.predict(canvas), 25_000, 'PaddleOCR predict');
     const first = results[0];
     const items = first?.items ?? [];
     const text = reconstructOcrRows(items);
@@ -123,7 +126,7 @@ export async function runOnDeviceOcr(
       : null;
 
     if (!text.trim()) {
-      throw new Error('PaddleOCR returned no text lines.');
+      throw new Error('PaddleOCR detected 0 text lines.');
     }
 
     return {
@@ -133,7 +136,8 @@ export async function runOnDeviceOcr(
       lineCount: items.length,
       avgConfidence,
     };
-  } catch {
+  } catch (err) {
+    const fallbackReason = err instanceof Error ? err.message : 'PaddleOCR failed';
     const fallback = await runTesseractOcr(file);
     return {
       text: fallback.text,
@@ -141,6 +145,7 @@ export async function runOnDeviceOcr(
       elapsedMs: fallback.elapsedMs,
       lineCount: fallback.text.split('\n').filter((l) => l.trim()).length,
       avgConfidence: fallback.confidence,
+      fallbackReason,
     };
   }
 }
