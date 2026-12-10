@@ -261,3 +261,21 @@
   .xray-save-btn,.xray-actions-row .secondary{width:100%;justify-content:center;text-align:center}
   .ocr-engine-row{align-items:flex-start}
 }
+
+.xray-single-col{display:block;margin-top:6px}
+.xray-gauge-val{justify-content:space-between;gap:8px;flex-wrap:nowrap}
+.xray-gauge-val input{width:56px!important;min-width:44px;flex:0 1 auto}
+.xray-gauge-val em{white-space:nowrap!important;font-size:11px!important}
+
+/* Distinct Error, Success, Loading Status States & Recovery Boundary */
+.inline-message{border:1px solid #e1e8d8;font-size:12px;font-weight:500;align-items:center}
+.inline-message svg{flex:none}
+.inline-message.error{background:#fff1ee;border-color:#efc0b5;color:#8f2d1b}
+.inline-message.success{background:#ecf6ea;border-color:#bfe0ba;color:#1e5631}
+.inline-message.loading{background:#f3f7ed;border-color:#d4e2c2;color:#28543d;animation:pulseSoft 1.6s ease-in-out infinite}
+@keyframes pulseSoft{0%,100%{opacity:1}50%{opacity:.72}}
+
+.error-boundary-shell{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f7f8f3}
+.error-boundary-card{max-width:460px;background:#fff;border:1px solid #e2e7dc;border-radius:18px;padding:28px;box-shadow:0 14px 40px #173f3512;text-align:center}
+.error-boundary-card h1{font:800 22px/1.25 Manrope,sans-serif;color:#173f35;margin:10px 0 8px}
+.error-boundary-card p{font-size:13px;line-height:1.6;color:#5a6960;margin:0 0 20px}

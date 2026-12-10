@@ -93,14 +93,22 @@ export default {
       }
 
       try {
-        const upstream = await fetch(
-          `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=code,product_name,brands,categories,quantity,ingredients_text,nutriments,allergens,image_front_url`,
-          {
-            headers: {
-              'user-agent': 'SwadwisePrototype/0.1 (food-label-learning-demo)',
-            },
-          }
-        );
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8_000);
+        let upstream: Response;
+        try {
+          upstream = await fetch(
+            `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=code,product_name,brands,categories,quantity,ingredients_text,nutriments,allergens,image_front_url`,
+            {
+              signal: controller.signal,
+              headers: {
+                'user-agent': 'SwadwisePrototype/0.1 (food-label-learning-demo)',
+              },
+            }
+          );
+        } finally {
+          clearTimeout(timeoutId);
+        }
 
         if (upstream.ok) {
           const body = (await upstream.json()) as { status?: number; product?: Record<string, any> };

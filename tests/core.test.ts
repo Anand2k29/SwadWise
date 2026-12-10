@@ -14,6 +14,8 @@ import {
   searchIndianCatalog,
 } from '../src/lib/trainedModels.ts';
 import worker from '../worker/index.ts';
+import { extractLabelWithProviders } from '../worker/ocrVision.ts';
+import { onRequestGet as pagesHealthGet } from '../functions/api/health.ts';
 
 test('calculateScore returns null when any nutrition field is missing', () => {
   const result = calculateScore({
@@ -149,4 +151,67 @@ test('worker /api/health, /api/ocr/extract fallback, and /api/product/:barcode r
   assert.equal(demoJson.match, 'prototype-catalogue');
   assert.equal(demoJson.product.name, 'Classic Oats');
   assert.equal(demoJson.product.variantConfirmed, false);
+
+  const pagesHealth = await pagesHealthGet({ env: {} });
+  assert.equal(pagesHealth.status, 200);
+  const pagesHealthJson = (await pagesHealth.json()) as {
+    ok: boolean;
+    workersAiBound: boolean;
+    visionProviders: string[];
+  };
+  assert.equal(pagesHealthJson.ok, true);
+  assert.equal(pagesHealthJson.workersAiBound, false);
+  assert.deepEqual(pagesHealthJson.visionProviders, []);
+});
+
+test('worker /api/ocr/extract handles malformed JSON, oversized payloads, and AI response shapes', async () => {
+  const mockEnv = {
+    ASSETS: { fetch: async () => new Response('Not found', { status: 404 }) },
+  };
+
+  const oversizedRes = await worker.fetch(
+    new Request('https://example.com/api/ocr/extract', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ imageBase64: 'A'.repeat(3_200_005) }),
+    }),
+    mockEnv
+  );
+  assert.equal(oversizedRes.status, 400);
+  const oversizedJson = (await oversizedRes.json()) as { available: boolean; notice: string };
+  assert.equal(oversizedJson.available, false);
+  assert.match(oversizedJson.notice, /too large/i);
+
+  const malformedBodyRes = await worker.fetch(
+    new Request('https://example.com/api/ocr/extract', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{invalid-json',
+    }),
+    mockEnv
+  );
+  assert.equal(malformedBodyRes.status, 200);
+  const malformedJson = (await malformedBodyRes.json()) as { available: boolean; notice: string };
+  assert.equal(malformedJson.available, false);
+
+  const fencedDraftRes = await extractLabelWithProviders('ZmFrZQ==', {
+    AI: {
+      run: async () => ({
+        response:
+          '```json\n{"productName":"Masala Oats","brand":"Saffola","ingredients":["Oats","Spices"],"allergens":[],"energyKcalPer100g":390,"sugarGPer100g":2.1,"satFatGPer100g":1.5,"sodiumMgPer100g":520,"fibreGPer100g":9.2,"proteinGPer100g":11.4,"rawText":"Oats"}\n```',
+      }),
+    },
+  });
+  assert.equal(fencedDraftRes.available, true);
+  assert.equal(fencedDraftRes.provider, 'Cloudflare Workers AI');
+  assert.equal(fencedDraftRes.draft?.productName, 'Masala Oats');
+  assert.equal(fencedDraftRes.draft?.nutrition.sodium, 520);
+
+  const proseAiRes = await extractLabelWithProviders('ZmFrZQ==', {
+    AI: {
+      run: async () => ({ response: 'Sorry, I cannot read this label clearly.' }),
+    },
+  });
+  assert.equal(proseAiRes.available, false);
+  assert.match(proseAiRes.notice || '', /non-JSON/i);
 });

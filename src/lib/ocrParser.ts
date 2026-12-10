@@ -124,13 +124,13 @@ export async function preprocessLabelImage(file: File | Blob): Promise<Blob> {
 /**
  * Resizes and compresses a label photo to JPEG base64 for Cloudflare Workers AI extraction.
  */
-export async function compressImageToBase64(file: File | Blob, maxDimension = 1280): Promise<string> {
+export async function compressImageToBase64(file: File | Blob, maxDimension = 1600): Promise<string> {
   const canvas = await drawFileToWhiteCanvas(file, {
-    minWidth: 400,
+    minWidth: 600,
     maxWidth: maxDimension,
     padding: 0,
   });
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
   return dataUrl.split(',')[1] || '';
 }
 

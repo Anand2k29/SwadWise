@@ -71,8 +71,27 @@ function parseLooseJson(text: string): Record<string, unknown> {
     .trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
-  const slice = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  if (start === -1 || end <= start) {
+    throw new Error('Model returned non-JSON response');
+  }
+  const slice = cleaned.slice(start, end + 1);
   return JSON.parse(slice) as Record<string, unknown>;
+}
+
+function runWithTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(id);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(id);
+        reject(err);
+      }
+    );
+  });
 }
 
 function normalizeDraft(parsed: Record<string, unknown>): VisionDraft {
@@ -98,39 +117,48 @@ function normalizeDraft(parsed: Record<string, unknown>): VisionDraft {
   };
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit, ms = 10_000): Promise<Response> {
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
+
 async function tryGemini(cleanB64: string, apiKey: string): Promise<VisionDraft | null> {
-  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: LABEL_EXTRACTION_PROMPT },
-                  { inlineData: { mimeType: 'image/jpeg', data: cleanB64 } },
-                ],
-              },
-            ],
-            generationConfig: {
-              temperature: 0,
-              responseMimeType: 'application/json',
+  try {
+    const res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: LABEL_EXTRACTION_PROMPT },
+                { inlineData: { mimeType: 'image/jpeg', data: cleanB64 } },
+              ],
             },
-          }),
-        }
-      );
-      if (!res.ok) continue;
-      const body = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = body.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text) return normalizeDraft(parseLooseJson(text));
-    } catch {
-      // Try next model/provider.
-    }
+          ],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+      10_000
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = body.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (text) return normalizeDraft(parseLooseJson(text));
+  } catch {
+    return null;
   }
   return null;
 }
@@ -143,28 +171,32 @@ async function tryOpenAiCompatibleVision(
   extraHeaders?: Record<string, string>
 ): Promise<VisionDraft | null> {
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
-        ...(extraHeaders || {}),
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${apiKey}`,
+          ...(extraHeaders || {}),
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          max_tokens: 900,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: LABEL_EXTRACTION_PROMPT },
+                { type: 'image_url', image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        }),
       },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_tokens: 900,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: LABEL_EXTRACTION_PROMPT },
-              { type: 'image_url', image_url: { url: dataUrl } },
-            ],
-          },
-        ],
-      }),
-    });
+      10_000
+    );
     if (!res.ok) return null;
     const body = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
@@ -191,19 +223,23 @@ async function tryWorkersAi(
         ],
       },
     ],
-    max_tokens: 900,
+    max_tokens: 800,
   };
 
   let lastError = '';
 
-  // Try Mistral Small 3.1 Vision first (no Meta license gate), then Llama 3.2 Vision.
+  // Run fast 11B Llama 3.2 Vision first (proven 2-4s on labels), fallback to Mistral 24B only if Llama fails.
   for (const model of [
-    '@cf/mistralai/mistral-small-3.1-24b-instruct',
     '@cf/meta/llama-3.2-11b-vision-instruct',
+    '@cf/mistralai/mistral-small-3.1-24b-instruct',
   ]) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const result = (await ai.run(model, payload)) as { response?: unknown };
+        const result = (await runWithTimeout(
+          ai.run(model, payload),
+          11_000,
+          model.split('/').pop() || 'Workers AI'
+        )) as { response?: unknown };
         const raw =
           typeof result?.response === 'string'
             ? result.response

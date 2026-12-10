@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Bell,
   Camera,
@@ -37,7 +38,7 @@ import {
   type CameraScannerHandle,
 } from './lib/barcodeScanner';
 import { rotateImageFile90 } from './lib/imageUtils';
-import { runOnDeviceOcr, type OcrEngineChoice } from './lib/ocrEngine';
+import { runOnDeviceOcr, warmupPaddleOcr, type OcrEngineChoice } from './lib/ocrEngine';
 import {
   buildPlainEnglishTakeaways,
   compressImageToBase64,
@@ -115,17 +116,47 @@ function getEffectiveScore(p: Product): number | null {
   return typeof p.score === 'number' ? p.score : calculateScore(p.nutrition);
 }
 
+function readStorageJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(fallback) && !Array.isArray(parsed) ? fallback : (parsed as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredLanguage(): 'en' | 'hi' {
+  try {
+    return localStorage.getItem('swadwise-language') === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function isSupportedImageFile(file: File): string | null {
+  if (!file || file.size === 0) return 'Selected file is empty. Please choose another photo.';
+  if (file.size > 20 * 1024 * 1024) {
+    return 'Image exceeds 20 MB. Please capture or upload a smaller photo.';
+  }
+  const hasImageMime = file.type.startsWith('image/');
+  const hasImageExt = /\.(jpe?g|png|webp|bmp|gif|heic|heif)$/i.test(file.name);
+  if (!hasImageMime && !hasImageExt) {
+    return 'Unsupported file type. Please choose a JPG, PNG, or WEBP food label photo.';
+  }
+  return null;
+}
+
 function App() {
   const [screen, setScreen] = useState<Screen>('home');
-  const [language, setLanguage] = useState<'en' | 'hi'>(
-    () => (localStorage.getItem('swadwise-language') as 'en' | 'hi') || 'en'
-  );
+  const [language, setLanguage] = useState<'en' | 'hi'>(readStoredLanguage);
   const t = copy[language];
 
   const [products, setProducts] = useState<Product[]>(demoProducts);
   const [selected, setSelected] = useState<Product | null>(null);
   const [basket, setBasket] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem('swadwise-basket') || '["p1","p2","p4"]')
+    readStorageJson('swadwise-basket', ['p1', 'p2', 'p4'])
   );
   const [barcode, setBarcode] = useState('');
   const [lastDecodedCode, setLastDecodedCode] = useState<string | null>(null);
@@ -133,6 +164,7 @@ function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageTone, setMessageTone] = useState<'info' | 'error' | 'success'>('info');
   const [ocrText, setOcrText] = useState('');
   const [ocrNotes, setOcrNotes] = useState<string[]>([]);
   const [ocrNutrition, setOcrNutrition] = useState<NutritionFacts>(EMPTY_NUTRITION);
@@ -144,8 +176,13 @@ function App() {
   const [showRawOcr, setShowRawOcr] = useState(false);
   const [failedBarcodeFile, setFailedBarcodeFile] = useState<File | null>(null);
   const [prefs, setPrefs] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem('swadwise-prefs') || '["Lower added sugar","More fibre"]')
+    readStorageJson('swadwise-prefs', ['Lower added sugar', 'More fibre'])
   );
+
+  function notify(text: string, tone: 'info' | 'error' | 'success' = 'info') {
+    setMessage(text);
+    setMessageTone(tone);
+  }
   const [alertsRead, setAlertsRead] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualName, setManualName] = useState('');
@@ -207,17 +244,35 @@ function App() {
   }, [basketProducts]);
 
   useEffect(() => {
-    localStorage.setItem('swadwise-language', language);
+    try {
+      localStorage.setItem('swadwise-language', language);
+    } catch {
+      // Ignore storage write failures.
+    }
     document.documentElement.lang = language;
   }, [language]);
 
   useEffect(() => {
-    localStorage.setItem('swadwise-basket', JSON.stringify(basket));
+    try {
+      localStorage.setItem('swadwise-basket', JSON.stringify(basket));
+    } catch {
+      // Ignore storage write failures.
+    }
   }, [basket]);
 
   useEffect(() => {
-    localStorage.setItem('swadwise-prefs', JSON.stringify(prefs));
+    try {
+      localStorage.setItem('swadwise-prefs', JSON.stringify(prefs));
+    } catch {
+      // Ignore storage write failures.
+    }
   }, [prefs]);
+
+  useEffect(() => {
+    if (screen === 'scan' && scanMode === 'label') {
+      warmupPaddleOcr();
+    }
+  }, [screen, scanMode]);
 
   useEffect(() => {
     if (!cameraOn || !videoRef.current) return;
@@ -256,7 +311,7 @@ function App() {
         },
         onError: (errMsg) => {
           if (!cancelled) {
-            setMessage(errMsg);
+            notify(errMsg, 'error');
             setCameraOn(false);
             setCameraRes('');
           }
@@ -282,12 +337,20 @@ function App() {
 
   async function handleLookup(code = barcode, fromCamera = false) {
     const cleaned = code.replace(/\s/g, '');
-    if (!cleaned) return;
+    if (!cleaned) {
+      notify('Enter a barcode number first, or tap one of the demo barcodes below.', 'error');
+      return;
+    }
+    if (!/^\d{8,14}$/.test(cleaned)) {
+      notify('Invalid barcode format. Enter 8–14 numeric digits (e.g. 8901058001235).', 'error');
+      return;
+    }
     setBusy(true);
-    setMessage(
+    notify(
       fromCamera
         ? `Decoded barcode ${cleaned}. Checking catalogue…`
-        : `Checking catalogue for ${cleaned}…`
+        : `Checking catalogue for ${cleaned}…`,
+      'info'
     );
 
     try {
@@ -301,13 +364,15 @@ function App() {
         setProducts((prev) => [matchedProduct, ...prev.filter((p) => p.id !== matchedProduct.id)]);
         setSelected(matchedProduct);
         setScreen('scan');
-        setMessage(
-          `Catalogue match found (${matchedProduct.matchType}). Please confirm the exact pack & variant on hand.`
+        notify(
+          `Catalogue match found (${matchedProduct.matchType}). Please confirm the exact pack & variant on hand.`,
+          'success'
         );
       } else {
-        setMessage(
+        notify(
           result.notice ||
-            'No confirmed match found. Try another photo, or enter the product details manually.'
+            'No confirmed match found in catalogue. Try another photo or enter details manually.',
+          'error'
         );
         setShowManual(true);
       }
@@ -322,10 +387,13 @@ function App() {
         setProducts((prev) => [matchedProduct, ...prev.filter((p) => p.id !== matchedProduct.id)]);
         setSelected(matchedProduct);
         setScreen('scan');
-        setMessage('Matched in local demo catalogue (Worker API offline). Confirm exact pack before relying on it.');
+        notify(
+          'Matched in local demo catalogue (Worker API offline). Confirm exact pack before relying on it.',
+          'info'
+        );
       } else {
         const errMsg = err instanceof Error ? err.message : 'Lookup unavailable.';
-        setMessage(`${errMsg} Add product details manually or scan the label photo.`);
+        notify(`${errMsg} Add product details manually or scan the label photo.`, 'error');
         setShowManual(true);
       }
     } finally {
@@ -363,18 +431,25 @@ function App() {
   }, [labelPreviewUrl]);
 
   async function scanBarcodeFromImage(file: File) {
+    const fileErr = isSupportedImageFile(file);
+    if (fileErr) {
+      notify(fileErr, 'error');
+      return;
+    }
     setBusy(true);
     setFailedBarcodeFile(null);
-    setMessage('Decoding barcode from image (multi-pass + Otsu)…');
+    notify('Decoding barcode from image (multi-pass + Otsu)…', 'info');
     try {
       const code = await decodeBarcodeFromFile(file);
       setBarcode(code);
       setLastDecodedCode(code);
       await handleLookup(code, true);
-    } catch {
+    } catch (err) {
       setFailedBarcodeFile(file);
-      setMessage(
-        'No barcode detected in that image. You can enter the digits below OR send this exact photo to Label X-Ray (OCR).'
+      const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
+      notify(
+        `No barcode detected in that image${reason}. Enter the digits below OR send this photo to Label X-Ray (OCR).`,
+        'error'
       );
     } finally {
       setBusy(false);
@@ -384,7 +459,7 @@ function App() {
   async function handleSnapAndDeepScan() {
     if (!scannerHandleRef.current) return;
     setBusy(true);
-    setMessage('Capturing HD frame and running multi-scale deep scan…');
+    notify('Capturing HD frame and running multi-scale deep scan…', 'info');
     try {
       const hit = await scannerHandleRef.current.deepScanCurrentFrame();
       if (hit) {
@@ -393,19 +468,29 @@ function App() {
         setCameraOn(false);
         await handleLookup(hit, true);
       } else {
-        setMessage(
-          'Still no barcode lock — hold steady or click "Read Label Instead" to extract ingredients via OCR.'
+        notify(
+          'Still no barcode lock — hold steady or click "Read Label Instead" to extract ingredients via OCR.',
+          'error'
         );
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Deep frame scan failed.';
+      notify(`${msg} Try uploading a closer photo or switching to Label X-Ray.`, 'error');
     } finally {
       setBusy(false);
     }
   }
 
   async function handleCaptureToOcr() {
-    if (!scannerHandleRef.current) return;
+    if (!scannerHandleRef.current) {
+      notify('Camera feed is not ready yet. Please try again.', 'error');
+      return;
+    }
     const blob = await scannerHandleRef.current.captureFrameBlob();
-    if (!blob) return;
+    if (!blob) {
+      notify('Could not capture a sharp camera frame. Hold steady and try again.', 'error');
+      return;
+    }
     const snapFile = new File([blob], 'camera-label.jpg', { type: 'image/jpeg' });
     setCameraOn(false);
     setScanMode('label');
@@ -415,7 +500,7 @@ function App() {
   function openScan(mode: 'barcode' | 'label') {
     setScanMode(mode);
     setSelected(null);
-    setMessage('');
+    notify('', 'info');
     setScreen('scan');
     setShowManual(false);
   }
@@ -429,7 +514,7 @@ function App() {
 
   function addBasket(p: Product) {
     setBasket((v) => (v.includes(p.id) ? v : [...v, p.id]));
-    setMessage(`${p.name} added to your basket.`);
+    notify(`${p.name} added to your basket.`, 'success');
   }
 
   function applyOcrParsing(text: string) {
@@ -446,7 +531,7 @@ function App() {
   function saveManualProduct(fromOcr = false) {
     const resolvedName = manualName.trim() || manualBrand.trim();
     if (!resolvedName) {
-      setMessage('Enter a product or brand name to continue.');
+      notify('Enter a product or brand name to save this report.', 'error');
       return;
     }
 
@@ -489,10 +574,16 @@ function App() {
     setProducts((v) => [p, ...v]);
     setSelected(p);
     setShowManual(false);
-    setMessage('Product saved as unverified. Always verify against the physical pack.');
+    notify('Product saved as unverified. Always verify against the physical pack.', 'success');
   }
 
   async function runOcr(file: File, overrideMode?: OcrEngineChoice | 'workers-ai') {
+    const fileErr = isSupportedImageFile(file);
+    if (fileErr) {
+      notify(fileErr, 'error');
+      return;
+    }
+
     const mode = overrideMode ?? ocrMode;
     setLastLabelFile(file);
     setLabelPreviewUrl(URL.createObjectURL(file));
@@ -500,9 +591,9 @@ function App() {
 
     try {
       // Smart Hybrid ('auto') and explicit 'workers-ai' try Cloud Vision Waterfall first
-      // (Gemini -> Groq -> OpenRouter -> Cloudflare Workers AI) because Vision LLMs read curved/glossy packs accurately.
+      // (Gemini -> Groq -> OpenRouter -> Workers AI) because Vision LLMs read curved/glossy packs accurately.
       if (mode === 'auto' || mode === 'workers-ai') {
-        setMessage('Analyzing label with Smart Vision AI (or falling back to on-device OCR)…');
+        notify('Analyzing label with Smart Vision AI (or falling back to on-device OCR)…', 'info');
         try {
           const imageBase64 = await compressImageToBase64(file);
           const aiRes = await extractLabelWithWorkersAi(imageBase64);
@@ -518,23 +609,25 @@ function App() {
             const providerLabel = aiRes.provider || 'Cloud Vision AI';
             setOcrNotes([]);
             setOcrStatusBadge(providerLabel.toUpperCase());
-            setMessage(
-              `Read cleanly via ${providerLabel}. Check the numbers below against your packet.`
+            notify(
+              `Read cleanly via ${providerLabel}. Check the numbers below against your packet.`,
+              'success'
             );
             return;
           }
           if (mode === 'workers-ai' && aiRes.notice) {
-            setMessage(`${aiRes.notice} Running on-device PaddleOCR/Tesseract…`);
+            notify(`${aiRes.notice} Running on-device PaddleOCR/Tesseract…`, 'info');
           }
         } catch {
           // Continue cleanly to on-device OCR.
         }
       }
 
-      setMessage(
+      notify(
         mode === 'tesseract'
           ? 'Preprocessing image and running Tesseract.js locally…'
-          : 'Running on-device PaddleOCR PP-OCRv5 (with Tesseract fallback)…'
+          : 'Running on-device PaddleOCR PP-OCRv5 (with Tesseract fallback)…',
+        'info'
       );
 
       const engineChoice: OcrEngineChoice = mode === 'workers-ai' ? 'auto' : mode;
@@ -543,15 +636,23 @@ function App() {
       const confNote = result.avgConfidence !== null ? ` · avg confidence ${result.avgConfidence}%` : '';
       const lowConfTip =
         result.avgConfidence !== null && result.avgConfidence < 55
-          ? ' Tip: Crop closely onto the white nutrition/ingredients box or add a free Gemini/Groq key for full-packet photos.'
+          ? ' Tip: Crop closely onto the white nutrition/ingredients box for sharper local OCR.'
           : '';
       const fbNote = result.fallbackReason ? ` (${result.fallbackReason})` : '';
       setOcrStatusBadge(result.engineUsed.toUpperCase());
-      setMessage(
-        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}${fbNote}.${lowConfTip}`
+      const emptyWarn = !result.text.trim();
+      notify(
+        emptyWarn
+          ? `No readable text detected in this photo (${result.engineUsed}). Try Rotate 90°, closer lighting, or type values manually.`
+          : `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}${fbNote}.${lowConfTip}`,
+        emptyWarn ? 'error' : 'success'
       );
-    } catch {
-      setMessage('Could not read this image. Try rotating 90° or taking a sharper, well-lit photo.');
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? ` (${err.message})` : '';
+      notify(
+        `Could not read this image${reason}. Try rotating 90° or taking a sharper, well-lit photo.`,
+        'error'
+      );
     } finally {
       setBusy(false);
     }
@@ -562,8 +663,9 @@ function App() {
     try {
       const rotated = await rotateImageFile90(lastLabelFile);
       await runOcr(rotated);
-    } catch {
-      setMessage('Could not rotate image.');
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Unable to rotate image.';
+      notify(`Could not rotate image: ${reason}`, 'error');
     }
   }
 
@@ -960,6 +1062,12 @@ function App() {
                     <input
                       value={barcode}
                       onChange={(e) => setBarcode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !busy && barcode.trim()) {
+                          e.preventDefault();
+                          handleLookup();
+                        }
+                      }}
                       placeholder="e.g. 8901058001235"
                       inputMode="numeric"
                     />
@@ -1109,8 +1217,14 @@ function App() {
                   )}
 
                   {message && (
-                    <div className="inline-message">
-                      <CircleHelp size={15} />
+                    <div className={`inline-message ${messageTone}`} role={messageTone === 'error' ? 'alert' : 'status'}>
+                      {messageTone === 'error' ? (
+                        <AlertTriangle size={15} />
+                      ) : messageTone === 'success' ? (
+                        <Check size={15} />
+                      ) : (
+                        <CircleHelp size={15} />
+                      )}
                       <span>{message}</span>
                     </div>
                   )}
@@ -1249,7 +1363,7 @@ function App() {
                   </div>
 
                   {busy && (
-                    <div className="inline-message">
+                    <div className="inline-message loading" role="status" aria-live="polite">
                       <Sparkles size={15} />
                       <span>{message || 'Analyzing label…'}</span>
                     </div>
@@ -1341,46 +1455,54 @@ function App() {
                         )}
                       </div>
 
-                      <div className="xray-columns">
-                        <div className="xray-col-main">
-                          {xrayTakeaways.length > 0 && (
-                            <div className="xray-takeaways">
-                              <div className="xray-section-label">IN SIMPLE WORDS (PER 100 G)</div>
-                              <div className="xray-takeaway-list">
-                                {xrayTakeaways.map((item, idx) => (
-                                  <div key={idx} className={`xray-takeaway ${item.tone}`}>
-                                    <span className={`xray-badge-pill ${item.tone}`}>
-                                      {item.tone === 'high'
-                                        ? 'Watch out'
-                                        : item.tone === 'med'
-                                          ? 'Moderate'
-                                          : item.tone === 'good'
-                                            ? 'Good'
-                                            : 'Made of'}
-                                    </span>
-                                    <div>
-                                      <b>{item.headline}</b>
-                                      <p>{item.detail}</p>
+                      <div
+                        className={
+                          xrayTakeaways.length > 0 || ocrAllergens.length > 0
+                            ? 'xray-columns'
+                            : 'xray-single-col'
+                        }
+                      >
+                        {(xrayTakeaways.length > 0 || ocrAllergens.length > 0) && (
+                          <div className="xray-col-main">
+                            {xrayTakeaways.length > 0 && (
+                              <div className="xray-takeaways">
+                                <div className="xray-section-label">IN SIMPLE WORDS (PER 100 G)</div>
+                                <div className="xray-takeaway-list">
+                                  {xrayTakeaways.map((item, idx) => (
+                                    <div key={idx} className={`xray-takeaway ${item.tone}`}>
+                                      <span className={`xray-badge-pill ${item.tone}`}>
+                                        {item.tone === 'high'
+                                          ? 'Watch out'
+                                          : item.tone === 'med'
+                                            ? 'Moderate'
+                                            : item.tone === 'good'
+                                              ? 'Good'
+                                              : 'Made of'}
+                                      </span>
+                                      <div>
+                                        <b>{item.headline}</b>
+                                        <p>{item.detail}</p>
+                                      </div>
                                     </div>
-                                  </div>
-                                ))}
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            )}
 
-                          {ocrAllergens.length > 0 && (
-                            <div className="xray-allergen-box">
-                              <ShieldCheck size={18} />
-                              <div>
-                                <b>Allergy check: {ocrAllergens.join(' · ')}</b>
-                                <p>
-                                  Always read the printed allergen box on the physical packet before
-                                  eating.
-                                </p>
+                            {ocrAllergens.length > 0 && (
+                              <div className="xray-allergen-box">
+                                <ShieldCheck size={18} />
+                                <div>
+                                  <b>Allergy check: {ocrAllergens.join(' · ')}</b>
+                                  <p>
+                                    Always read the printed allergen box on the physical packet
+                                    before eating.
+                                  </p>
+                                </div>
                               </div>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
 
                         <div className="xray-col-side">
                           <div className="xray-section-label">
@@ -1544,8 +1666,14 @@ function App() {
                   )}
 
                   {message && !busy && (
-                    <div className="inline-message">
-                      <CircleHelp size={15} />
+                    <div className={`inline-message ${messageTone}`} role={messageTone === 'error' ? 'alert' : 'status'}>
+                      {messageTone === 'error' ? (
+                        <AlertTriangle size={15} />
+                      ) : messageTone === 'success' ? (
+                        <Check size={15} />
+                      ) : (
+                        <CircleHelp size={15} />
+                      )}
                       <span>{message}</span>
                     </div>
                   )}
@@ -1819,7 +1947,7 @@ function App() {
                 </div>
                 <button
                   className="primary"
-                  onClick={() => setMessage('Your food lens has been updated on this device.')}
+                  onClick={() => notify('Your food lens has been updated on this device.', 'success')}
                 >
                   Save my food lens
                 </button>
@@ -2053,10 +2181,14 @@ function speakSummary(p: Product, score: number | null, language: 'en' | 'hi') {
             ? 'There is not enough nutrition data to calculate a score.'
             : `The Swadwise prototype score is ${score} out of 100.`
         } This is not an official FSSAI rating. Please check the ingredient and allergen information on the physical pack.`;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(summary);
-  utterance.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
-  window.speechSynthesis.speak(utterance);
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(summary);
+    utterance.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Ignore blocked speech synthesis errors in restricted webviews.
+  }
 }
 
 function ProductDetail({
