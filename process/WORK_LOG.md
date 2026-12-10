@@ -62,9 +62,14 @@ Install dependencies in a network-enabled environment, fix any compile errors, r
 6. Added market validation, competitor comparison, feasibility matrix, open-source OCR evaluation (`PaddleOCR` ONNX/WASM, `Robotoff`), and free-tier API guide in `process/MARKET_AND_FEASIBILITY.md`, updating `STATUS.md`, `DECISIONS.md`, `ROADMAP.md`, and `README.md`.
 
 ### Verification run (2026-12-10)
+- Installed `@paddleocr/paddleocr-js` (`0.4.2`) and configured Vite (`vite.config.ts`) to load ORT WASM via jsDelivr CDN and omit oversized `.wasm` binaries from `dist/` so Cloudflare Workers Static Assets stays under the 25 MiB per-file limit.
+- Added `reconstructOcrRows()` in `src/lib/ocrParser.ts`, `src/lib/ocrEngine.ts` (PaddleOCR PP-OCRv5 primary + Tesseract fallback), and `POST /api/ocr/extract` in `worker/index.ts` using Cloudflare Workers AI `AI` binding (`wrangler.jsonc`).
 - `npm run build` (`tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json && vite build`): **passed (exit 0)**.
-- `npm test` (`tests/core.test.ts` via `esbuild` + `node`): **4/4 tests passed**.
-- **Not yet run in this environment:** physical Android/webcam camera scanning, live Open Food Facts internet lookup, real label photo OCR, and `wrangler deploy`.
+- `npm test` (`tests/core.test.ts` via `esbuild` + `node`): **5/5 tests passed**.
+- Initiated `npx wrangler login` for Cloudflare authentication prior to `npx wrangler deploy`.
 
 ### Next step
 Run `npm run cf:dev`, test barcode scanning on `/test-barcodes/` and real Indian products using a phone/webcam, test real label photos in the OCR tab, and record findings in `process/STATUS.md`.
+
+### Dataset setup (2026-12-10)
+- Created `dataset/` (gitignored except `dataset/README.md`) with `dataset/custom/` for user-supplied datasets and `dataset/ocr-barcodes-detection/` populated via `kagglehub` (`trainingdatapro/ocr-barcodes-detection`).

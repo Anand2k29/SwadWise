@@ -19,3 +19,10 @@
 .confirmed-chip{display:inline-flex;align-items:center;gap:4px;background:#e4f1e5;color:#38734e;border-radius:20px;padding:5px 9px;font-size:9px;font-weight:700;white-space:nowrap}
 .unconfirmed-pill{display:inline-block;margin-left:6px;background:#fff4dc;color:#9b6c22;border-radius:12px;padding:2px 6px;font-size:8px;font-weight:700}
 @media(max-width:760px){.ocr-nutrition-grid{grid-template-columns:repeat(2,1fr)}.variant-confirm-box{flex-direction:column;align-items:flex-start}}
+.ocr-engine-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.demo-codes button.engine-active{background:#edf3e8;border-color:#71974e;color:#173f35;font-weight:700}
+.camera-box{height:320px}
+.scan-laser{position:absolute;left:8%;right:8%;top:50%;height:2px;background:#c9e36baa;box-shadow:0 0 8px #c9e36b;pointer-events:none}
+.camera-controls{position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px}
+.camera-controls .camera-close{position:static}
+.camera-pill{border:0;background:#0009;color:#fff;height:32px;padding:0 10px;border-radius:16px;font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:5px}

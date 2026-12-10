@@ -1,5 +1,11 @@
 import type { NutritionFacts } from '../types';
 
+export type OcrBoxItem = {
+  poly: Array<[number, number]>;
+  text: string;
+  score?: number;
+};
+
 export type ParsedLabelDraft = {
   ingredients: string[];
   nutrition: NutritionFacts;
@@ -7,6 +13,60 @@ export type ParsedLabelDraft = {
   extractedFieldsCount: number;
   notes: string[];
 };
+
+/**
+ * Reconstructs reading order from PaddleOCR detection boxes by grouping
+ * items on similar vertical baselines and sorting each row left-to-right.
+ * This preserves "Nutrient ... Value" pairs in nutrition tables.
+ */
+export function reconstructOcrRows(items: OcrBoxItem[]): string {
+  const positioned = items
+    .map((item) => {
+      const text = item.text.trim();
+      if (!text || !item.poly.length) return null;
+      const ys = item.poly.map((p) => p[1]);
+      const xs = item.poly.map((p) => p[0]);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const minX = Math.min(...xs);
+      return {
+        text,
+        minX,
+        centerY: (minY + maxY) / 2,
+        height: Math.max(8, maxY - minY),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (!positioned.length) return '';
+
+  positioned.sort((a, b) => a.centerY - b.centerY || a.minX - b.minX);
+
+  const avgHeight =
+    positioned.reduce((sum, item) => sum + item.height, 0) / positioned.length;
+  const rowTolerance = Math.max(10, avgHeight * 0.55);
+
+  const rows: Array<{ anchorY: number; cells: typeof positioned }> = [];
+  for (const item of positioned) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(item.centerY - lastRow.anchorY) <= rowTolerance) {
+      lastRow.cells.push(item);
+      lastRow.anchorY =
+        lastRow.cells.reduce((sum, c) => sum + c.centerY, 0) / lastRow.cells.length;
+    } else {
+      rows.push({ anchorY: item.centerY, cells: [item] });
+    }
+  }
+
+  return rows
+    .map((row) =>
+      row.cells
+        .sort((a, b) => a.minX - b.minX)
+        .map((c) => c.text)
+        .join(' ')
+    )
+    .join('\n');
+}
 
 /**
  * Upscales, converts to grayscale, and stretches contrast on a label photo
@@ -59,7 +119,6 @@ export async function preprocessLabelImage(file: File): Promise<Blob | File> {
 
     const range = Math.max(1, maxLum - minLum);
     for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
-      // Stretch contrast linearly so faint grey nutrition tables become crisp.
       const stretched = Math.min(255, Math.max(0, Math.round(((lum[p] - minLum) / range) * 255)));
       data[i] = stretched;
       data[i + 1] = stretched;
@@ -76,6 +135,28 @@ export async function preprocessLabelImage(file: File): Promise<Blob | File> {
   } catch {
     return file;
   }
+}
+
+/**
+ * Resizes and compresses a label photo to JPEG base64 for optional Cloudflare Workers AI extraction.
+ */
+export async function compressImageToBase64(file: File, maxDimension = 1280): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    bitmap.close();
+    throw new Error('Canvas unavailable');
+  }
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  return dataUrl.split(',')[1] || '';
 }
 
 function matchNumericValue(text: string, patterns: RegExp[]): number | null {
@@ -112,7 +193,6 @@ export function parseNutritionLabelText(rawText: string): ParsedLabelDraft {
   const cleaned = rawText.replace(/\r/g, '\n');
   const notes: string[] = [];
 
-  // Extract ingredients block if a standard label heading exists.
   let ingredients: string[] = [];
   const ingredientsMatch = cleaned.match(
     /(?:ingredients|सामग्री)\s*[:\-]?\s*([\s\S]+?)(?=\n\s*(?:nutrition|nutritional|allergen|contains|storage|best before|net weight|mrp|fssai|$))/i

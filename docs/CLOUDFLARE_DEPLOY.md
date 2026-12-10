@@ -1,44 +1,60 @@
-# Deploy to Cloudflare Workers (recommended)
+# Deploy to Cloudflare (Workers & Pages Guide)
 
-The project uses the Cloudflare Vite plugin and a Worker entrypoint with Static Assets. This is the recommended path for a new React + API app on Cloudflare. It deploys the SPA and `/api/*` endpoints together.
-
-## 1. Create/login to Cloudflare
-```bash
-npx wrangler login
+## 1. Before Pushing to GitHub (Safety Check)
+Verify that `.env`, `.dev.vars`, `node_modules/`, `dist/`, and large dataset files under `dataset/` are **not** tracked by Git:
+```powershell
+git status
 ```
+`.gitignore` already ignores `.env`, `.env.*` (except `.env.example`), `.dev.vars`, `node_modules/`, `dist/`, `.wrangler/`, and `dataset/*` (except `dataset/README.md`).
+- **Never** put private keys in `VITE_*` variables (they are bundled into public browser JS).
+- Store local secrets in `.env` (for CLI) or `.dev.vars` (for `wrangler dev`).
 
-## 2. Install and test
-```bash
-npm install
-npm run dev
-```
+---
 
-## 3. Build and deploy
-```bash
-npm run build
-npx wrangler deploy
-```
-The Worker is configured in `wrangler.jsonc`. The deployed app URL appears in Wrangler output. Add a custom domain from Cloudflare Dashboard → Workers & Pages → your Worker → Settings/Domains & Routes.
+## 2. Option A: Cloudflare Workers + Static Assets (Recommended)
+`wrangler.jsonc` configures one unified deployment for the React SPA (`./dist`), `/api/*` endpoints (`worker/index.ts`), and the Workers AI binding (`env.AI`).
 
-## 4. Check API health
-Open `https://YOUR-WORKER-DOMAIN/api/health`. Expected JSON includes `ok: true`.
+### Via Cloudflare Dashboard (GitHub Auto-Deploy — No Local OAuth Needed)
+1. Push your repository to GitHub.
+2. Open **Cloudflare Dashboard → Compute (Workers) → Workers & Pages → Create → Import a repository**.
+3. Select your GitHub repo.
+4. Set:
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+5. Click **Save and Deploy**. Cloudflare reads `wrangler.jsonc` automatically, binds `ASSETS` and `AI`, and gives you a live `https://swadwise-prototype.<your-subdomain>.workers.dev` URL.
 
-## 5. Future D1 setup (not required for this prototype)
-```bash
+### Via Local CLI using `.env` API Token
+1. In Cloudflare Dashboard → **My Profile → API Tokens → Create Token**, use the **Edit Cloudflare Workers** template.
+2. Put your token in `.env` (`CLOUDFLARE_API_TOKEN=...`), then in PowerShell:
+   ```powershell
+   Get-Content .env | ForEach-Object {
+     if ($_ -match '^([^#=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim()) }
+   }
+   npm run deploy
+   ```
+3. Verify `https://YOUR-WORKER-DOMAIN/api/health` returns `{ "ok": true, "workersAiBound": true }`.
+
+---
+
+## 3. Option B: Cloudflare Pages + Pages Functions (Alternative)
+Compatible Pages Functions live under `functions/api/`:
+- `functions/api/health.ts`
+- `functions/api/product/[barcode].ts`
+- `functions/api/ocr/extract.ts`
+
+To deploy via **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**:
+1. Select your GitHub repository.
+2. Set:
+   - **Framework preset:** `Vite` (or `None`)
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+3. *(Optional for Workers AI OCR)* After creating the Pages project, go to **Settings → Bindings → Add → Workers AI** and name the variable `AI`.
+4. Trigger a deploy and check `https://YOUR-PAGES-DOMAIN/api/health`.
+
+---
+
+## 4. Future Phase 2 D1 Setup (Not Wired Yet)
+```powershell
 npx wrangler d1 create swadwise-db
 ```
-Copy the returned database ID into a `d1_databases` binding in `wrangler.jsonc`, add `binding: "DB"`, and create migrations under `migrations/`. Do not paste database credentials into source code. D1 is not currently wired into this prototype.
-
-## Cloudflare Pages alternative
-If you prefer Pages for a static-only prototype:
-1. Build with `npm run build`.
-2. Create a Pages project from your Git repository.
-3. Build command: `npm run build`; output directory: `dist`.
-4. For API functionality, add Pages Functions under `/functions/api/*` and port the logic from `worker/index.ts`. The included Worker API does not automatically run as Pages Functions.
-
-Cloudflare's current docs direct new full-stack React projects to Workers + Static Assets rather than Pages Functions. Pages remains an option for existing/static projects.
-
-## Vercel alternative
-The frontend is a standard Vite app and can be deployed to Vercel with `npm run build` and output directory `dist`. The Cloudflare Worker API will not run on Vercel unchanged; port API routes to Vercel Functions or keep the API on Cloudflare and configure a same-origin/proxy strategy. Keep secrets in platform environment variables.
-
-A Pages-compatible API implementation is included under `functions/api/`. When using Pages, Cloudflare detects these Functions automatically. They mirror the Worker routes for `/api/health` and `/api/product/:barcode`; the primary recommended deployment remains the Worker configured by `wrangler.jsonc`.
+Add the returned `database_id` to `d1_databases` in `wrangler.jsonc` and apply `process/database-schema.sql`.

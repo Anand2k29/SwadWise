@@ -10,8 +10,8 @@
 | Barcode | `@zxing/browser` (camera + image upload) + manual fallback | Camera-first with `TRY_HARDER` + retail 1D format hints; image upload lets users test without a webcam |
 | Product lookup | Local demo fixtures, then Open Food Facts v2 (no API key) | Predictable demo plus free open external catalogue lookup; missing values remain `null` |
 | Match verification | Explicit 3-stage state: Decode -> Match -> Variant Confirmation | Prevents treating barcode decode as proof of exact pack/flavour/formulation |
-| Label OCR (v0.1) | `Tesseract.js` + Canvas preprocessing + deterministic parser | 100% open-source, zero API keys, runs on-device; user reviews editable candidate fields |
-| Label OCR (Phase 2 upgrade) | `@paddleocr/paddleocr-js` (PP-OCRv5/v6 ONNX/WASM) + optional Workers AI / Gemini free tier | Upgrade when field tests show Tesseract accuracy limits on dense Indian nutrition tables |
+| Label OCR (v0.1) | Official `@paddleocr/paddleocr-js` (PP-OCRv5 ONNX/WASM) + spatial row reconstruction + `Tesseract.js` fallback + optional Cloudflare Workers AI (`/api/ocr/extract`) | Best-in-class open-source browser OCR with zero external API keys; Workers AI uses native `AI` binding (10k Neurons/day free) with strict `null` for unclear fields |
+| Label OCR (Phase 2 upgrade) | Fine-tuned Indian nutrition-panel detector (YOLO/Roboflow) + `PaddleOCR` / `Robotoff` admin queue | Needed only after collecting real Indian curved-pouch label datasets |
 | Score | Transparent deterministic heuristic for demo only | Returns `null` when any of the 6 fields is missing; never imply official FSSAI or medical validity |
 | Data store | `localStorage` in v0.1; D1 + R2 in Phase 2 | Local-only persistence for prototype; wire `process/database-schema.sql` before multi-user beta |
 | Basket | Only explicitly added products + dynamic basket summary | No guessing hidden/uncaptured basket items; flags unconfirmed packs |

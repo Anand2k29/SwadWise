@@ -102,3 +102,16 @@ Yes — the problem is well documented across market, public health, and regulat
 - **FSSAI FoPNL Alignment:** Map nutrition facts to official FSSAI red-hexagon warning thresholds once finalized/notified, plus optional FSSAI licence number lookup.
 - **Quick-Commerce & Grocery Workflows:** Shareable basket reports and browser-extension/deep-link checks for Blinkit, Zepto, BigBasket, or ONDC product pages.
 - **Multilingual Voice & Glossary:** Full Hindi + regional language ingredient dictionary (`INS` additive decoder) with accessible voice read-out.
+
+## 8. Recommended Kaggle & Roboflow Datasets (for Phase 1–2 Expansion)
+
+If sourcing external datasets from Kaggle or Roboflow to expand Indian SKU coverage and OCR accuracy:
+
+1. **Kaggle — Tabular Indian Packaged Food & Ingredient Variant Datasets (Highest Value for D1 Seeding)**
+   - *Indian Packaged Foods Nutritional Composition* datasets (product name, brand, category, ingredients text, serving size, nutrition per 100 g).
+   - *Indian Food Ingredients & Label Variants* datasets (mapping raw label phrasing like `"Palmolein oil"`, `"Refined Wheat Flour (Maida)"`, `"INS 322"` to canonical ingredient names and allergen tags).
+   - *Data-trust note:* Keep source provenance and mark bulk-imported records as `partial` / `unverified` until spot-checked against current packs.
+
+2. **Roboflow Universe — Packaged Food Label Panel & Barcode Detection (Highest Value for Camera/OCR Cropping)**
+   - **Nutrition Table & Ingredients Panel Detection (YOLO bounding-box datasets):** Searches for `"nutrition label"`, `"food label"`, or `"barcode detection"` on Roboflow Universe. Cropping specifically to the `nutrition_table` and `ingredient_list` bounding boxes before passing to PaddleOCR cuts background clutter and curved-wrap noise dramatically.
+   - **Custom Indian Shelf Dataset (if bootstrapping on Roboflow):** 100–300 smartphone photos of common Indian snacks, biscuits, noodles, dairy, and drinks annotated with 3 classes (`barcode`, `ingredients_panel`, `nutrition_table`) is enough to fine-tune a lightweight YOLOv8n/YOLO11n cropper.

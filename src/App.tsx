@@ -1,7 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BrowserCodeReader, BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
-import { BarcodeFormat, DecodeHintType } from '@zxing/library';
-import { createWorker } from 'tesseract.js';
 import {
   Activity,
   ArrowRight,
@@ -19,6 +16,7 @@ import {
   Lightbulb,
   Minus,
   Plus,
+  RefreshCw,
   ScanLine,
   ShieldCheck,
   ShoppingBasket,
@@ -30,8 +28,14 @@ import {
   X,
 } from 'lucide-react';
 import { demoProducts } from './data/products';
-import { lookupBarcode } from './lib/api';
-import { parseNutritionLabelText, preprocessLabelImage } from './lib/ocrParser';
+import { extractLabelWithWorkersAi, lookupBarcode } from './lib/api';
+import {
+  decodeBarcodeFromFile,
+  startEnhancedCameraScanner,
+  type CameraScannerHandle,
+} from './lib/barcodeScanner';
+import { runOnDeviceOcr, type OcrEngineChoice } from './lib/ocrEngine';
+import { compressImageToBase64, parseNutritionLabelText } from './lib/ocrParser';
 import { calculateScore, scoreLabel } from './lib/score';
 import type { NutritionFacts, Product, Screen } from './types';
 
@@ -93,19 +97,6 @@ const EMPTY_NUTRITION: NutritionFacts = {
   protein: null,
 };
 
-function createBarcodeReader(): BrowserMultiFormatReader {
-  const hints = new Map<DecodeHintType, unknown>();
-  hints.set(DecodeHintType.TRY_HARDER, true);
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-    BarcodeFormat.EAN_13,
-    BarcodeFormat.EAN_8,
-    BarcodeFormat.UPC_A,
-    BarcodeFormat.UPC_E,
-    BarcodeFormat.CODE_128,
-  ]);
-  return new BrowserMultiFormatReader(hints);
-}
-
 function getEffectiveScore(p: Product): number | null {
   return typeof p.score === 'number' ? p.score : calculateScore(p.nutrition);
 }
@@ -132,6 +123,9 @@ function App() {
   const [ocrNotes, setOcrNotes] = useState<string[]>([]);
   const [ocrNutrition, setOcrNutrition] = useState<NutritionFacts>(EMPTY_NUTRITION);
   const [ocrAllergens, setOcrAllergens] = useState<string[]>([]);
+  const [ocrMode, setOcrMode] = useState<OcrEngineChoice | 'workers-ai'>('auto');
+  const [ocrStatusBadge, setOcrStatusBadge] = useState<string>('PADDLEOCR v5 + FALLBACK');
+  const [lastLabelFile, setLastLabelFile] = useState<File | null>(null);
   const [prefs, setPrefs] = useState<string[]>(() =>
     JSON.parse(localStorage.getItem('swadwise-prefs') || '["Lower added sugar","More fibre"]')
   );
@@ -142,8 +136,14 @@ function App() {
   const [manualCategory, setManualCategory] = useState('Packaged food');
   const [manualIngredients, setManualIngredients] = useState('');
 
+  const [cameraRes, setCameraRes] = useState<string>('');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
+  const [cameraIdx, setCameraIdx] = useState(0);
+
   const videoRef = useRef<HTMLVideoElement>(null);
-  const controlsRef = useRef<IScannerControls | null>(null);
+  const scannerHandleRef = useRef<CameraScannerHandle | null>(null);
 
   const basketProducts = useMemo(
     () => basket.map((id) => products.find((p) => p.id === id)).filter((p): p is Product => Boolean(p)),
@@ -190,49 +190,65 @@ function App() {
   }, [prefs]);
 
   useEffect(() => {
-    if (!cameraOn) return;
+    if (!cameraOn || !videoRef.current) return;
     let cancelled = false;
+    setCameraRes('Starting HD camera…');
+    setTorchOn(false);
 
     const start = async () => {
-      try {
-        const reader = createBarcodeReader();
-        const controls = await reader.decodeFromVideoDevice(
-          undefined,
-          videoRef.current!,
-          async (result) => {
-            if (result && !cancelled) {
-              const code = result.getText();
-              setBarcode(code);
-              setLastDecodedCode(code);
-              setCameraOn(false);
-              controls.stop();
-              BrowserCodeReader.releaseAllStreams();
-              await handleLookup(code, true);
-            }
-          }
-        );
-        if (cancelled) {
-          controls.stop();
-          BrowserCodeReader.releaseAllStreams();
-          return;
+      if (navigator.mediaDevices?.enumerateDevices) {
+        try {
+          const all = await navigator.mediaDevices.enumerateDevices();
+          const vids = all.filter((d) => d.kind === 'videoinput');
+          if (!cancelled) setCameraDevices(vids);
+        } catch {
+          // Ignore enumeration error.
         }
-        controlsRef.current = controls;
-      } catch {
-        setMessage(
-          'Camera could not start. Check browser camera permission or use manual barcode entry / image upload.'
-        );
-        setCameraOn(false);
       }
+
+      const activeDeviceId = cameraDevices[cameraIdx]?.deviceId;
+      const handle = await startEnhancedCameraScanner({
+        video: videoRef.current!,
+        deviceId: activeDeviceId,
+        onResolution: (label, hasTorch) => {
+          if (!cancelled) {
+            setCameraRes(label);
+            setTorchSupported(hasTorch);
+          }
+        },
+        onDetected: async (code) => {
+          if (cancelled) return;
+          setBarcode(code);
+          setLastDecodedCode(code);
+          setCameraOn(false);
+          setCameraRes('');
+          await handleLookup(code, true);
+        },
+        onError: (errMsg) => {
+          if (!cancelled) {
+            setMessage(errMsg);
+            setCameraOn(false);
+            setCameraRes('');
+          }
+        },
+      });
+
+      if (cancelled) {
+        handle.stop();
+        return;
+      }
+      scannerHandleRef.current = handle;
     };
 
     start();
     return () => {
       cancelled = true;
-      controlsRef.current?.stop();
-      controlsRef.current = null;
-      BrowserCodeReader.releaseAllStreams();
+      scannerHandleRef.current?.stop();
+      scannerHandleRef.current = null;
+      setCameraRes('');
+      setTorchOn(false);
     };
-  }, [cameraOn]);
+  }, [cameraOn, cameraIdx]);
 
   async function handleLookup(code = barcode, fromCamera = false) {
     const cleaned = code.replace(/\s/g, '');
@@ -289,19 +305,15 @@ function App() {
 
   async function scanBarcodeFromImage(file: File) {
     setBusy(true);
-    setMessage('Decoding barcode from image…');
-    const url = URL.createObjectURL(file);
+    setMessage('Decoding barcode from image (multi-pass)…');
     try {
-      const reader = createBarcodeReader();
-      const result = await reader.decodeFromImageUrl(url);
-      const code = result.getText();
+      const code = await decodeBarcodeFromFile(file);
       setBarcode(code);
       setLastDecodedCode(code);
       await handleLookup(code, true);
     } catch {
-      setMessage('Could not detect a barcode in that image. Try a sharper image or enter digits manually.');
+      setMessage('Could not detect a barcode in that image. Try a sharper, glare-free photo or enter the digits manually.');
     } finally {
-      URL.revokeObjectURL(url);
       setBusy(false);
     }
   }
@@ -375,17 +387,45 @@ function App() {
     setMessage('Product saved as unverified. Always verify against the physical pack.');
   }
 
-  async function runOcr(file: File) {
+  async function runOcr(file: File, overrideMode?: OcrEngineChoice | 'workers-ai') {
+    const mode = overrideMode ?? ocrMode;
+    setLastLabelFile(file);
     setBusy(true);
-    setMessage('Preprocessing image and reading label text in your browser…');
+
     try {
-      const prepared = await preprocessLabelImage(file);
-      const worker = await createWorker('eng');
-      const { data } = await worker.recognize(prepared);
-      await worker.terminate();
-      applyOcrParsing(data.text);
+      if (mode === 'workers-ai') {
+        setMessage('Sending compressed label photo to Cloudflare Workers AI (or falling back to PaddleOCR)…');
+        const imageBase64 = await compressImageToBase64(file);
+        const aiRes = await extractLabelWithWorkersAi(imageBase64);
+        if (aiRes.available && aiRes.draft) {
+          const d = aiRes.draft;
+          if (d.productName && !manualName.trim()) setManualName(d.productName);
+          if (d.brand && !manualBrand.trim()) setManualBrand(d.brand);
+          if (d.ingredients.length) setManualIngredients(d.ingredients.join(', '));
+          if (d.rawText) setOcrText(d.rawText);
+          setOcrNutrition(d.nutrition);
+          setOcrAllergens(d.allergens);
+          setOcrNotes(['Extracted by Cloudflare Workers AI (Llama 3.2 Vision). Verify every value against the physical pack.']);
+          setOcrStatusBadge('WORKERS AI VISION');
+          setMessage('Cloudflare Workers AI extracted candidate label fields. Verify carefully before saving.');
+          return;
+        }
+        setMessage(aiRes.notice || 'Workers AI unavailable; running on-device PaddleOCR v5…');
+      } else {
+        setMessage(
+          mode === 'tesseract'
+            ? 'Preprocessing image and running Tesseract.js locally…'
+            : 'Running official PaddleOCR PP-OCRv5 (ONNX/WASM) in your browser…'
+        );
+      }
+
+      const engineChoice: OcrEngineChoice = mode === 'workers-ai' ? 'auto' : mode;
+      const result = await runOnDeviceOcr(file, engineChoice);
+      applyOcrParsing(result.text);
+      const confNote = result.avgConfidence !== null ? ` · avg confidence ${result.avgConfidence}%` : '';
+      setOcrStatusBadge(result.engineUsed.toUpperCase());
       setMessage(
-        'Text extracted and parsed into candidate fields. Review and correct everything against the physical pack.'
+        `Extracted ${result.lineCount} lines via ${result.engineUsed} in ${(result.elapsedMs / 1000).toFixed(1)}s${confNote}. Review and correct against the pack.`
       );
     } catch {
       setMessage('Could not read this image. Try a clearer, well-lit photo.');
@@ -646,23 +686,63 @@ function App() {
                       <p>Hold the barcode inside the frame, or upload a barcode image.</p>
                     </div>
                     <span className="status-chip">
-                      <span className="live-dot" /> CAMERA READY
+                      <span className="live-dot" />{' '}
+                      {cameraOn ? `SCANNING ${cameraRes}` : 'CAMERA READY'}
                     </span>
                   </div>
 
                   {cameraOn ? (
-                    <div className="camera-box">
-                      <video ref={videoRef} muted playsInline />
-                      <div className="scan-frame">
-                        <i />
-                        <i />
-                        <i />
-                        <i />
+                    <>
+                      <div className="camera-box">
+                        <video ref={videoRef} muted playsInline />
+                        <div className="scan-frame">
+                          <i />
+                          <i />
+                          <i />
+                          <i />
+                          <span className="scan-laser" />
+                        </div>
+                        <div className="camera-controls">
+                          {cameraDevices.length > 1 && (
+                            <button
+                              type="button"
+                              className="camera-pill"
+                              onClick={() =>
+                                setCameraIdx((i) => (i + 1) % cameraDevices.length)
+                              }
+                            >
+                              <RefreshCw size={13} /> Switch camera
+                            </button>
+                          )}
+                          {torchSupported && (
+                            <button
+                              type="button"
+                              className="camera-pill"
+                              onClick={async () => {
+                                const next = !torchOn;
+                                const ok = await scannerHandleRef.current?.toggleTorch(next);
+                                if (ok) setTorchOn(next);
+                              }}
+                            >
+                              {torchOn ? 'Flash off' : 'Flash on'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="camera-close"
+                            onClick={() => setCameraOn(false)}
+                          >
+                            <X size={17} />
+                          </button>
+                        </div>
                       </div>
-                      <button className="camera-close" onClick={() => setCameraOn(false)}>
-                        <X size={17} />
-                      </button>
-                    </div>
+                      <p className="helper">
+                        Hold the barcode flat inside the green brackets (15–25 cm away, avoid glare).
+                        Most fixed-focus laptop webcams struggle with curved snack pouches — if it
+                        stays blurry, type the digits below or upload a sharp phone photo via{' '}
+                        <strong>Scan image</strong>.
+                      </p>
+                    </>
                   ) : (
                     <div className="scanner-placeholder">
                       <div className="scan-graphic">
@@ -843,9 +923,46 @@ function App() {
                   <div className="panel-title">
                     <div>
                       <h3>Photograph the food label</h3>
-                      <p>Image is contrast-enhanced locally and read with open-source Tesseract.js OCR.</p>
+                      <p>
+                        Uses official open-source PaddleOCR PP-OCRv5 (with Tesseract fallback) or
+                        optional Cloudflare Workers AI vision.
+                      </p>
                     </div>
-                    <span className="status-chip">ON-DEVICE OCR</span>
+                    <span className="status-chip">{ocrStatusBadge}</span>
+                  </div>
+
+                  <div className="ocr-engine-row">
+                    <span className="field-label" style={{ margin: 0 }}>
+                      OCR engine:
+                    </span>
+                    <div className="demo-codes">
+                      {(
+                        [
+                          ['auto', 'PaddleOCR v5 (Auto)'],
+                          ['tesseract', 'Tesseract.js (Offline)'],
+                          ['workers-ai', 'Workers AI Vision'],
+                        ] as Array<[OcrEngineChoice | 'workers-ai', string]>
+                      ).map(([modeKey, label]) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          className={ocrMode === modeKey ? 'engine-active' : ''}
+                          onClick={() => setOcrMode(modeKey)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {lastLabelFile && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => runOcr(lastLabelFile)}
+                      >
+                        Re-run on image
+                      </button>
+                    )}
                   </div>
 
                   <div className="upload-zone">
@@ -865,7 +982,7 @@ function App() {
 
                   {busy && (
                     <div className="inline-message">
-                      Reading image text… this can take a few seconds on first load.
+                      Reading image text… first PaddleOCR load downloads ONNX weights (~15–20 MB).
                     </div>
                   )}
 

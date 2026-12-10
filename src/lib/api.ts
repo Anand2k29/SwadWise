@@ -1,4 +1,4 @@
-import type { LookupResult } from '../types';
+import type { LookupResult, NutritionFacts } from '../types';
 
 export async function lookupBarcode(code: string): Promise<LookupResult> {
   const cleaned = code.replace(/\s/g, '');
@@ -19,4 +19,35 @@ export async function lookupBarcode(code: string): Promise<LookupResult> {
     match: data.match,
     notice: data.notice,
   };
+}
+
+export type WorkerAiExtractResponse = {
+  available: boolean;
+  notice?: string;
+  draft?: {
+    productName: string | null;
+    brand: string | null;
+    ingredients: string[];
+    allergens: string[];
+    nutrition: NutritionFacts;
+    rawText: string | null;
+  };
+};
+
+export async function extractLabelWithWorkersAi(imageBase64: string): Promise<WorkerAiExtractResponse> {
+  const res = await fetch('/api/ocr/extract', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ imageBase64 }),
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return {
+      available: false,
+      notice: 'Cloudflare Worker API is not active on /api/*. Run "npm run cf:dev" or deploy to Cloudflare.',
+    };
+  }
+
+  return (await res.json()) as WorkerAiExtractResponse;
 }
