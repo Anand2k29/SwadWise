@@ -35,6 +35,7 @@ import { extractLabelWithWorkersAi, lookupBarcode } from './lib/api';
 import {
   decodeBarcodeFromFile,
   startEnhancedCameraScanner,
+  type CameraDeviceSummary,
   type CameraScannerHandle,
 } from './lib/barcodeScanner';
 import { rotateImageFile90 } from './lib/imageUtils';
@@ -206,11 +207,16 @@ function App() {
   const [cameraRes, setCameraRes] = useState<string>('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
-  const [cameraIdx, setCameraIdx] = useState(0);
+  const [cameraDevices, setCameraDevices] = useState<CameraDeviceSummary[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string | undefined>(undefined);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const scannerHandleRef = useRef<CameraScannerHandle | null>(null);
+  const activeCameraIdRef = useRef<string | undefined>(undefined);
+  const lookupInFlightRef = useRef<string | null>(null);
+  const handleLookupRef = useRef<(code?: string, fromCamera?: boolean) => Promise<void>>(
+    async () => undefined
+  );
 
   const basketProducts = useMemo(
     () => basket.map((id) => products.find((p) => p.id === id)).filter((p): p is Product => Boolean(p)),
@@ -275,42 +281,53 @@ function App() {
   }, [screen, scanMode]);
 
   useEffect(() => {
-    if (!cameraOn || !videoRef.current) return;
-    let cancelled = false;
+    if ((screen !== 'scan' || scanMode !== 'barcode') && cameraOn) {
+      setCameraOn(false);
+    }
+  }, [screen, scanMode, cameraOn]);
+
+  useEffect(() => {
+    if (!cameraOn) return;
+    const onHide = () => {
+      if (document.hidden) setCameraOn(false);
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, [cameraOn]);
+
+  useEffect(() => {
+    if (!cameraOn || screen !== 'scan' || scanMode !== 'barcode' || !videoRef.current) return;
+    const abortCtrl = new AbortController();
     setCameraRes('Starting HD camera…');
     setTorchOn(false);
 
     const start = async () => {
-      if (navigator.mediaDevices?.enumerateDevices) {
-        try {
-          const all = await navigator.mediaDevices.enumerateDevices();
-          const vids = all.filter((d) => d.kind === 'videoinput');
-          if (!cancelled) setCameraDevices(vids);
-        } catch {
-          // Ignore enumeration error.
-        }
-      }
-
-      const activeDeviceId = cameraDevices[cameraIdx]?.deviceId;
       const handle = await startEnhancedCameraScanner({
         video: videoRef.current!,
-        deviceId: activeDeviceId,
+        deviceId: selectedCameraId,
+        signal: abortCtrl.signal,
         onResolution: (label, hasTorch) => {
-          if (!cancelled) {
+          if (!abortCtrl.signal.aborted) {
             setCameraRes(label);
             setTorchSupported(hasTorch);
           }
         },
+        onDevicesReady: (devices, activeId) => {
+          if (!abortCtrl.signal.aborted) {
+            setCameraDevices(devices);
+            activeCameraIdRef.current = activeId;
+          }
+        },
         onDetected: async (code) => {
-          if (cancelled) return;
+          if (abortCtrl.signal.aborted) return;
           setBarcode(code);
           setLastDecodedCode(code);
           setCameraOn(false);
           setCameraRes('');
-          await handleLookup(code, true);
+          await handleLookupRef.current(code, true);
         },
         onError: (errMsg) => {
-          if (!cancelled) {
+          if (!abortCtrl.signal.aborted) {
             notify(errMsg, 'error');
             setCameraOn(false);
             setCameraRes('');
@@ -318,7 +335,7 @@ function App() {
         },
       });
 
-      if (cancelled) {
+      if (abortCtrl.signal.aborted) {
         handle.stop();
         return;
       }
@@ -327,13 +344,13 @@ function App() {
 
     start();
     return () => {
-      cancelled = true;
+      abortCtrl.abort();
       scannerHandleRef.current?.stop();
       scannerHandleRef.current = null;
       setCameraRes('');
       setTorchOn(false);
     };
-  }, [cameraOn, cameraIdx]);
+  }, [cameraOn, selectedCameraId, screen, scanMode]);
 
   async function handleLookup(code = barcode, fromCamera = false) {
     const cleaned = code.replace(/\s/g, '');
@@ -345,6 +362,8 @@ function App() {
       notify('Invalid barcode format. Enter 8–14 numeric digits (e.g. 8901058001235).', 'error');
       return;
     }
+    if (lookupInFlightRef.current === cleaned) return;
+    lookupInFlightRef.current = cleaned;
     setBusy(true);
     notify(
       fromCamera
@@ -397,9 +416,11 @@ function App() {
         setShowManual(true);
       }
     } finally {
+      lookupInFlightRef.current = null;
       setBusy(false);
     }
   }
+  handleLookupRef.current = handleLookup;
 
   const xrayAdditives = useMemo(() => {
     const rawList = (manualIngredients || ocrText)
@@ -929,7 +950,7 @@ function App() {
                   {cameraOn ? (
                     <>
                       <div className="camera-box">
-                        <video ref={videoRef} muted playsInline />
+                        <video ref={videoRef} autoPlay muted playsInline />
                         <div className="scan-frame">
                           <i />
                           <i />
@@ -942,9 +963,15 @@ function App() {
                             <button
                               type="button"
                               className="camera-pill"
-                              onClick={() =>
-                                setCameraIdx((i) => (i + 1) % cameraDevices.length)
-                              }
+                              onClick={() => {
+                                const curId = selectedCameraId ?? activeCameraIdRef.current;
+                                const currentIdx = cameraDevices.findIndex(
+                                  (d) => d.deviceId === curId
+                                );
+                                const next =
+                                  cameraDevices[(currentIdx + 1) % cameraDevices.length];
+                                if (next) setSelectedCameraId(next.deviceId);
+                              }}
                             >
                               <RefreshCw size={13} /> Switch camera
                             </button>

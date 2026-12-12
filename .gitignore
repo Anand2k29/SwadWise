@@ -9,3 +9,4 @@ dataset/*
 !dataset/README.md
 
 process/
+AGENTS.md

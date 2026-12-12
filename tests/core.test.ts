@@ -13,9 +13,12 @@ import {
   predictProductInsights,
   searchIndianCatalog,
 } from '../src/lib/trainedModels.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 import worker from '../worker/index.ts';
 import { extractLabelWithProviders } from '../worker/ocrVision.ts';
 import { onRequestGet as pagesHealthGet } from '../functions/api/health.ts';
+import { decodeBarcodeFromLuminance } from '../src/lib/barcodeScanner.ts';
 
 test('calculateScore returns null when any nutrition field is missing', () => {
   const result = calculateScore({
@@ -214,4 +217,57 @@ test('worker /api/ocr/extract handles malformed JSON, oversized payloads, and AI
   });
   assert.equal(proseAiRes.available, false);
   assert.match(proseAiRes.notice || '', /non-JSON/i);
+});
+
+function renderSvgBarcodeToGrayscale(svgText: string): {
+  gray: Uint8ClampedArray;
+  width: number;
+  height: number;
+} {
+  const vbMatch = svgText.match(/width="(\d+)" height="(\d+)"/);
+  const width = vbMatch ? Number(vbMatch[1]) : 357;
+  const height = vbMatch ? Number(vbMatch[2]) : 170;
+  const gray = new Uint8ClampedArray(width * height).fill(255);
+  const barRegex = /<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"\/>/g;
+  let m: RegExpExecArray | null;
+  while ((m = barRegex.exec(svgText)) !== null) {
+    const x0 = Number(m[1]);
+    const y0 = Number(m[2]);
+    const bw = Number(m[3]);
+    const bh = Number(m[4]);
+    for (let y = y0; y < Math.min(height, y0 + bh); y += 1) {
+      for (let x = x0; x < Math.min(width, x0 + bw); x += 1) {
+        gray[y * width + x] = 17;
+      }
+    }
+  }
+  return { gray, width, height };
+}
+
+test('barcodeScanner decodes real EAN-13 barcode pixels and matches the expected catalogue product', async () => {
+  const mockEnv = {
+    ASSETS: { fetch: async () => new Response('Not found', { status: 404 }) },
+  };
+
+  for (const [code, expectedName] of [
+    ['8901058001235', 'Classic Oats'],
+    ['8901491101011', 'Roasted Chana'],
+  ]) {
+    const svgPath = path.resolve(process.cwd(), 'public', 'test-barcodes', `${code}.svg`);
+    const svg = fs.readFileSync(svgPath, 'utf-8');
+    const { gray, width, height } = renderSvgBarcodeToGrayscale(svg);
+    const decoded = decodeBarcodeFromLuminance(gray, width, height, { thorough: true });
+    assert.equal(decoded, code);
+
+    const apiRes = await worker.fetch(new Request(`https://example.com/api/product/${decoded}`), mockEnv);
+    assert.equal(apiRes.status, 200);
+    const json = (await apiRes.json()) as {
+      match: string;
+      product: { barcode: string; name: string; variantConfirmed: boolean };
+    };
+    assert.equal(json.match, 'prototype-catalogue');
+    assert.equal(json.product.barcode, code);
+    assert.equal(json.product.name, expectedName);
+    assert.equal(json.product.variantConfirmed, false);
+  }
 });

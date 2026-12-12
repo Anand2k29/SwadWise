@@ -115,6 +115,6 @@ For full deployment instructions (Workers and Pages), see [`docs/CLOUDFLARE_DEPL
 | [`functions/api/`](functions/api/) | Cloudflare Pages Functions parity routes (`/api/health`, `/api/product/:barcode`, `/api/ocr/extract`) |
 | [`scripts/`](scripts/) | `scikit-learn` training, 852-SKU catalog builder, and barcode benchmark (`train_swadwise_models.py`) |
 | [`tests/`](tests/) | Automated unit tests (`core.test.ts`) |
-| [`docs/`](docs/) | Setup (`LOCAL_SETUP.md`), deployment (`CLOUDFLARE_DEPLOY.md`), testing (`TESTING.md`), and safety (`DATA_SAFETY.md`) |
+| [`docs/`](docs/) | Setup (`LOCAL_SETUP.md`), deployment (`CLOUDFLARE_DEPLOY.md`), testing (`TESTING.md`), ML validation (`ML_VALIDATION.md`), and safety (`DATA_SAFETY.md`) |
 
 Before modifying code, review [`AGENTS.md`](AGENTS.md) and [`docs/DATA_SAFETY.md`](docs/DATA_SAFETY.md).
