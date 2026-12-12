@@ -781,7 +781,7 @@ function App() {
         </header>
 
         {screen === 'home' && (
-          <div className="page">
+          <div key="home" className="page">
             <section className="welcome">
               <div>
                 <div className="eyebrow">
@@ -908,7 +908,7 @@ function App() {
         )}
 
         {screen === 'scan' && (
-          <div className="page">
+          <div key="scan" className="page">
             <div className="page-intro">
               <span className="eyebrow">FOOD SCANNER</span>
               <h1>Let’s understand this product.</h1>
@@ -1748,7 +1748,7 @@ function App() {
         )}
 
         {screen === 'basket' && (
-          <div className="page">
+          <div key="basket" className="page">
             <div className="page-intro">
               <span className="eyebrow">SMART BASKET INTELLIGENCE</span>
               <h1>See the bigger picture.</h1>
@@ -1913,7 +1913,7 @@ function App() {
         )}
 
         {screen === 'insights' && (
-          <div className="page">
+          <div key="insights" className="page">
             <div className="page-intro">
               <span className="eyebrow">PERSONAL FOOD LENS</span>
               <h1>Your priorities. Your way.</h1>
@@ -2010,7 +2010,7 @@ function App() {
         )}
 
         {screen === 'alerts' && (
-          <div className="page">
+          <div key="alerts" className="page">
             <div className="page-intro">
               <span className="eyebrow">SMART ALERTS</span>
               <h1>Helpful nudges, not noise.</h1>
@@ -2050,7 +2050,7 @@ function App() {
         )}
 
         {screen === 'profile' && (
-          <div className="page">
+          <div key="profile" className="page">
             <div className="page-intro">
               <span className="eyebrow">YOUR ACCOUNT</span>
               <h1>Settings & preferences.</h1>
@@ -2367,7 +2367,7 @@ function ProductDetail({
         </div>
 
         {tab === 'overview' && (
-          <div className="detail-content">
+          <div key="overview" className="detail-content">
             <h4>What stands out</h4>
             <div className="flag-list">
               {(p.flags.length
@@ -2424,7 +2424,7 @@ function ProductDetail({
         )}
 
         {tab === 'ingredients' && (
-          <div className="detail-content">
+          <div key="ingredients" className="detail-content">
             <h4>Ingredient list</h4>
             {p.ingredients.length ? (
               <ol className="ingredient-list">
@@ -2476,7 +2476,7 @@ function ProductDetail({
         )}
 
         {tab === 'nutrition' && (
-          <div className="detail-content">
+          <div key="nutrition" className="detail-content">
             <h4>Nutrition per 100 g / 100 ml (where supplied)</h4>
             <div className="nutrition-grid">
               {[
